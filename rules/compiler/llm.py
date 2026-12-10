@@ -108,8 +108,11 @@ async def _call(model: str, system: str, user: str) -> str:
     return r.choices[0].message.content or ""
 
 
-async def ask(text: str, feedback: list[str] | None = None) -> str:
-    """One compilation call (with model rotation on rate limits). Returns the raw reply text."""
+async def ask(text: str, feedback: list[str] | None = None, model: str | None = None) -> str:
+    """One compilation call (with model rotation on rate limits). Returns the raw reply text.
+
+    `model` pins one model (dual-model agreement in __init__.py); no rotation then.
+    """
     global _SYSTEM
     if _SYSTEM is None:
         _SYSTEM = system_prompt()
@@ -122,9 +125,10 @@ async def ask(text: str, feedback: list[str] | None = None) -> str:
         )
     deadline = time.monotonic() + MAX_WAIT_S
     last_exc: BaseException | None = None
+    pool = [model] if model else models()
     while True:
         now = time.monotonic()
-        ready = [m for m in models() if _COOLDOWN.get(m, 0.0) <= now]
+        ready = [m for m in pool if _COOLDOWN.get(m, 0.0) <= now]
         for m in ready:
             try:
                 return await _call(m, _SYSTEM, user)
@@ -139,7 +143,7 @@ async def ask(text: str, feedback: list[str] | None = None) -> str:
                     log.error("model %s unusable (%s); skipping it", m, exc)
                 else:
                     raise
-        soonest = min((_COOLDOWN.get(m, 0.0) for m in models()), default=0.0)
+        soonest = min((_COOLDOWN.get(m, 0.0) for m in pool), default=0.0)
         if soonest > deadline:
             raise RuntimeError(f"all compiler models rate-limited or unusable: {last_exc}")
         await asyncio.sleep(max(0.05, soonest - time.monotonic()))
