@@ -80,9 +80,29 @@ async def _ask(text: str, feedback: list[str] | None, model: str | None):
     return await (ASK(text, feedback) if model is None else ASK(text, feedback, model=model))
 
 
+def _repairs() -> dict[str, str]:
+    """event.<built-in> written for a built-in fact -> the built-in (only when that event
+    path is not a real event field, so a correct answer is never changed)."""
+    from ..keywords import BUILTIN_KEYS, EVENT_FIELDS, FEATURES
+
+    out: dict[str, str] = {}
+    for b in list(BUILTIN_KEYS) + list(FEATURES):
+        for wrong in (f"event.{b}", f"event.{b.split('.', 1)[1]}"):
+            if wrong not in EVENT_FIELDS and wrong not in BUILTIN_KEYS:
+                out.setdefault(wrong, b)
+    return out
+
+
+_REPAIR = _repairs()
+
+
 def _simplify(c):
-    """{"all": [x]} and {"any": [x]} -> x (same truth value, same facts). Recursive."""
+    """{"all": [x]} and {"any": [x]} -> x (same truth value, same facts); event.<built-in>
+    -> built-in (see _repairs). Recursive."""
     if type(c) is dict:
+        if type(c.get("fact")) is str and c["fact"] in _REPAIR:
+            log.info("repaired fact %s -> %s", c["fact"], _REPAIR[c["fact"]])
+            return {**c, "fact": _REPAIR[c["fact"]]}
         for g in ("all", "any"):
             if type(c.get(g)) is list and len(c) == 1:
                 kids = [_simplify(k) for k in c[g]]
