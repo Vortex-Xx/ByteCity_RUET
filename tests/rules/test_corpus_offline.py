@@ -1,4 +1,4 @@
-"""Offline checks on the corpus: regex outcomes and verifier accept the expected AST."""
+"""Offline checks on the corpus: regex outcomes, verifier acceptance, and coverage."""
 import json
 import pathlib
 
@@ -6,6 +6,8 @@ import pytest
 
 from rules.compiler.outcome import extract_outcome
 from rules.compiler.verify import verify
+from rules.evaluator import leaf_facts
+from rules.keywords import BUILTIN_KEYS, FEATURES
 
 CORPUS = json.loads((pathlib.Path(__file__).parent / "corpus" / "corpus.json").read_text(encoding="utf-8"))
 
@@ -19,3 +21,19 @@ def test_outcome_regex(case):
 @pytest.mark.parametrize("case", [c for c in CORPUS if "when" in c], ids=lambda c: c["text"][:40])
 def test_verifier_accepts_expected(case):
     assert verify(case["text"], case["when"]) == []
+
+
+def test_corpus_size_and_coverage():
+    assert len(CORPUS) >= 45
+    all_facts: set[str] = set()
+    undefined_cases = 0
+    for c in CORPUS:
+        if "when" in c:
+            facts = leaf_facts(c["when"])
+            all_facts |= facts
+            if any(f.startswith("undefined:") for f in facts):
+                undefined_cases += 1
+    assert undefined_cases >= 3
+    assert any(f.startswith("event.") for f in all_facts)
+    assert BUILTIN_KEYS <= all_facts
+    assert set(FEATURES) <= all_facts
