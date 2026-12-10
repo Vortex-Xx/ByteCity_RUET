@@ -31,6 +31,7 @@ prefetch(raw_ruleset)                     # optional: the runtime already compil
 
 ## Required actions from Developer 1
 1. **Set `GROQ_API_KEY` in production.** Without it every uncached ruleset fails to compile, and SESSION_START / RULES_UPDATE get a 422.
+   **Leave `COMPILER_MODEL` / `COMPILER_MODELS` unset** (DEPLOY.md says to add `COMPILER_MODEL`). Setting one model turns off rotation when a model is rate-limited.
 2. Keep `app.sequencer.COMPILE_DEADLINE_S` (6.5) above `COMPILE_BUDGET_S` (now 5.8). If the runtime times out first, it throws away a partly compiled ruleset. `tests/rules/test_compiler_budget.py` checks this.
 3. Already done by the runtime: compiling on arrival, `RuleCtx.history` without the current event, `_t` on events, a single worker, and checking that the final decision is DECLINE before applying a freeze.
 
@@ -74,6 +75,12 @@ GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and 
 - Agreement: the two models agree; they disagree and the tie-break sides with B, or with A; only B verifies; neither verifies (the best unverified answer is kept); agreement results are cached separately from single-model results.
 
 **Result: 162 passed (full suite, after merging `main`).**
+
+## Later fixes (Dev 2, 10 Dec ~19:30)
+- `verify.py`: "50,000 Taka" is now read as one number, 50000. Before, it was read as 50 and 0, so a correct AST was rejected and compiled again (extra quota). This was Antigravity's `xfail_verify_comma_numbers.py`; **that xfail marker must be removed when `d2/corpus` merges**, or the strict xfail fails. Regression test: `tests/rules/test_verify_numbers.py`.
+- The compiler unwraps one-item groups (`{"all": [x]}` becomes `x`). The truth value and facts are the same, and corpus matches are exact.
+- When every model is rate-limited (`llm.RateLimited`), the compiler stops retrying that text instead of making two more calls that only use up quota.
+- Live check (my run, before Dev 1's batching): batches of 6 texts answered in 2–3 s each, and every batch replied. The one mismatch was the one-item group, fixed above. Our key has no access to `llama-3.3-70b-versatile` (404).
 
 ## Known limitations / outstanding
 - Live LLM accuracy and latency were measured on 10 Dec with Groq (see the Groq section below). Agreement mode has not been measured live.
