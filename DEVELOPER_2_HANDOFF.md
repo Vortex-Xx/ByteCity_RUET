@@ -76,6 +76,15 @@ GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and 
 
 **Result: 162 passed (full suite, after merging `main`).**
 
+## ⚠ Groq DAILY token limit (found 10 Dec 19:45) — biggest production risk
+- Each model on the free tier allows **200,000 tokens per day** (TPD) per organization, besides 8K per minute. By 19:45 today's testing had used 195,273 of `openai/gpt-oss-120b`'s 200K.
+- One ruleset compile costs about 3–5K tokens. That is roughly 40–60 new rulesets per model per day, across 3 models, shared with every test anyone runs on the same key. The 48-hour evaluation could exhaust it, and every uncached ruleset after that gets a 422.
+- **Do:** (1) use a **separate Groq account and key for production**, one nobody tests with (limits are per organization); (2) set `COMPILER_CACHE_PATH` on a persistent disk so a restart never recompiles texts it has seen; (3) stop running live tests on the production key; (4) if anyone can, upgrade that org to Groq's Dev tier.
+- Repeated texts are free (cache by text, shared across sessions).
+
+## Live accuracy (53-case corpus, 19:45, Dev 1 batching)
+- 21/53 exact; 24 got no reply because of the daily limit above. Of the 29 that replied, 3 differ only in the `undefined:` phrase, which behaves the same (unknown keys are always missing and never reported). 5 were real errors: percent-of-average, "the memo", MFS cash-out vs all outgoing, a dropped always-true condition. All 5 now have prompt hints (`prompt.md` rule 11). On a live re-run, 2 were fixed outright, 1 became equivalent, and the last 2 (`event.amount_pct_of_monthly_avg`) are now repaired in code (`_REPAIR`).
+
 ## Later fixes (Dev 2, 10 Dec ~19:30)
 - `verify.py`: "50,000 Taka" is now read as one number, 50000. Before, it was read as 50 and 0, so a correct AST was rejected and compiled again (extra quota). This was Antigravity's `xfail_verify_comma_numbers.py`; **that xfail marker must be removed when `d2/corpus` merges**, or the strict xfail fails. Regression test: `tests/rules/test_verify_numbers.py`.
 - The compiler unwraps one-item groups (`{"all": [x]}` becomes `x`). The truth value and facts are the same, and corpus matches are exact.
