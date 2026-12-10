@@ -1,6 +1,6 @@
 # DEVELOPER 1 — Handoff (runtime)
 
-Branch: `d1/runtime`. Status at 18:40 BST, 10 Dec 2026: **runtime feature-complete for P0 and P1-4/P1-5; not yet deployed.**
+Branch: `d1/runtime`. Status at 19:55 BST, 10 Dec 2026: **runtime feature-complete for P0, P1-4, P1-5 and P2-3. Deployed at https://bytecity-ruet.onrender.com, where Night 0 matches 7/7 with the real Groq compiler.**
 
 ## 1. Modules implemented
 
@@ -19,7 +19,10 @@ Branch: `d1/runtime`. Status at 18:40 BST, 10 Dec 2026: **runtime feature-comple
 | Burst/load tool for M5 | Done | `tools/burst.py` |
 | Keep-alive self-ping for Render free | Done, tested on a real server | `app/keepalive.py` |
 | Rules integration point | Done (adapter + labelled stub) | `app/rules_adapter.py` |
-| P0-1 Deploy over HTTPS + uptime monitor | **Not done — needs the team's hosting account** | Image built and tested locally; `fly.toml`, `render.yaml`, `railway.json`, `DEPLOY.md` |
+| P0-1 Deploy over HTTPS + uptime monitor | Done: Render free plan, Singapore, Docker, auto-deploys from `main`. `KEEPALIVE_URL` self-ping every 240 s (seen in Render logs) plus GitHub Actions ping every 5 min (manual run returned 200) | `render.yaml`, `DEPLOY.md`, `.github/workflows/keepalive.yml` |
+| P2-3 `/debug/session/{id}` timeline for the video | Done. Returns 404 unless `DEBUG_SECRET` is set and sent as `X-Debug-Secret`; read-only | `app/debug.py`, `tests/runtime/test_debug.py` |
+| P2-2 JSONL journal | **Not built, on purpose.** Render's free plan has no persistent disk, so a restart or redeploy wipes the journal along with memory | — |
+| README (runtime sections) | Done. The rules section is a summary for Dev 2 to check | `README.md` |
 
 ## 2. Files created
 `contracts.py`, `app/{__init__,main,validation,registry,sequencer,session,pipeline,explain,rules_adapter}.py`,
@@ -46,10 +49,10 @@ Runtime: `fastapi`, `uvicorn[standard]`, `orjson` (pinned in `requirements.txt`)
 |---|---|---|
 | `PORT` | Dockerfile CMD | 8000 |
 | `LOG_LEVEL` | `app/main.py` | INFO |
-| `GROQ_API_KEY`, `COMPILER_MODEL` | Dev 2's compiler (Groq, team decision 10 Dec) | — |
+| `GROQ_API_KEY` | Dev 2's compiler (Groq, team decision 10 Dec). Leave `COMPILER_MODEL(S)` unset so models rotate on 429 | — |
 | `KEEPALIVE_URL` | `app/keepalive.py`: self-ping of the public `/health` (free-host sleep backup) | empty = off |
 | `KEEPALIVE_INTERVAL_S` | `app/keepalive.py` | 240 (min 30) |
-| `DEBUG_SECRET` | reserved (P2 `/debug`, not built) | — |
+| `DEBUG_SECRET` | `app/debug.py`: enables `GET /debug/session/{id}` (header `X-Debug-Secret`) | empty = route returns 404 |
 
 ## 8. Setup and commands
 ```
@@ -113,3 +116,10 @@ A1 (decision when several rules match) and A2 (reason_codes when several match) 
 - Append `groq` (pinned) to `requirements.txt`.
 - **Groq free-tier limits** (check the Limits page in console.groq.com; third-party reports for `gpt-oss-120b` are about 30 requests/min, 1,000 requests/day, 8K tokens/min, 200K tokens/day). One prompt with the whole keyword table may be close to 8K tokens, so it could hit the per-minute token cap on its own. Keep prompts small (only the keyword rows the text could need), make one call per rule, cache by text, and treat a 429 as a fast retry within the deadline, then `CompilationError`.
 - The runtime now shares compiles: identical rulesets across sessions make one call (`app/rules_adapter.compile_safe`), and successes are kept for the process lifetime. Compiled rulesets are therefore shared, so **`evaluate` must never mutate a `CompiledRuleset`**.
+
+## 15. Live checks on the deployed service (10 Dec, 19:15–19:55 BST)
+- `/health` returned 200, with a round trip of about 90–200 ms. Health checks stayed 200 throughout a redeploy.
+- `tools/replay.py fixtures/Night_Watch_Night_0.json --url https://bytecity-ruet.onrender.com` matched 7/7 three times, including after the `KEEPALIVE_URL` redeploy.
+- `tools/burst.py`: with 3 sessions × 30 requests (90 concurrent), all were correct, p50 359 ms and p95 407 ms. With 10 sessions × 30 (300 concurrent), all were correct, p50 1.8 s and p95 2.0 s; the free plan's CPU share is the limit at that size.
+- `tools/fuzz.py --nights 200 --parallel 20` on the current `main` gave 0 invariant violations.
+- **Before grading:** every merge to `main` redeploys and wipes nights in progress. Freeze `main`, or turn off Auto-Deploy in Render → Settings, once the final version is live.

@@ -17,5 +17,3 @@ services:
         value: "240"
       - key: GROQ_API_KEY
         sync: false          # set in the dashboard, never in git
-      - key: COMPILER_MODEL
-        sync: false
