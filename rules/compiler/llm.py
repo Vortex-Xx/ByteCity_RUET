@@ -98,6 +98,10 @@ def _retry_after(exc: BaseException, default: float = 10.0) -> float:
         return default
 
 
+class RateLimited(RuntimeError):
+    """Every usable model is cooling down past MAX_WAIT_S: retrying now only burns quota."""
+
+
 async def _call(model: str, system: str, user: str, max_tokens: int = 450) -> str:
     """One chat completion."""
     base = dict(
@@ -160,7 +164,7 @@ async def _rotate(system: str, user: str, want_tokens: int, model: str | None = 
                     raise
         soonest = min((_COOLDOWN.get(m, 0.0) for m in ms), default=0.0)
         if soonest > deadline:
-            raise RuntimeError(f"all compiler models rate-limited or unusable: {last_exc}")
+            raise RateLimited(f"all compiler models rate-limited or unusable: {last_exc}")
         await asyncio.sleep(max(0.05, soonest - time.monotonic()))
 
 

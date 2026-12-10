@@ -10,7 +10,12 @@ from typing import Any
 from ..keywords import OPERATORS, is_int, is_known_key
 from .outcome import QUOTED
 
-_NUM = re.compile(r"(?<![\w.])-?\d+")
+# "50,000" is one number (comma thousands groups); "1, 2" stays two numbers.
+_NUM = re.compile(r"(?<![\w.,])-?\d{1,3}(?:,\d{3})+(?![\d,])|(?<![\w.])-?\d+")
+
+
+def _nums(s: str) -> list[int]:
+    return [int(m.replace(",", "")) for m in _NUM.findall(s)]
 # numbers that are part of a feature's definition, not a value of the rule
 _IMPLIED = {"f.small_card_10m": "100", "f.dev_big_60m": "10000"}
 _FEATURE_PATTERN = re.compile(r"^f\.[a-z_]+_\d+m(?:_inc)?$")
@@ -98,12 +103,12 @@ def verify(text: str, when: Any) -> list[str]:
 
     # Numbers: every number in the text is a value, a window in a keyword, or inside a string value.
     unquoted = QUOTED.sub(" ", text)
-    text_nums = [int(m) for m in _NUM.findall(unquoted)]
+    text_nums = _nums(unquoted)
     covered_text = " ".join(fact_names + ast_strings + [_IMPLIED.get(f, "") for f in fact_names])
     for n in text_nums:
         if n not in ast_ints and not re.search(rf"(?<!\d){abs(n)}(?!\d)", covered_text):
             problems.append(f"the number {n} in the text is not used in the condition")
-    quoted_nums = [int(m) for q in quoted for m in _NUM.findall(q)]
+    quoted_nums = [n for q in quoted for n in _nums(q)]
     for n in ast_ints:
         if n not in text_nums and n not in quoted_nums:
             problems.append(f"the value {n} does not appear in the text")
