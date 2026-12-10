@@ -18,6 +18,12 @@ Hard rules:
 8. "is one of" -> in [all elements, in order]; "is none of" -> not_in; "is not equal to"/"is something other than" -> neq; "contains any of these, ignoring case" -> contains_any; "is missing or null" -> is_missing with value null; "it is not the case that ..." -> {"not": ...} over exactly the group it covers. Empty lists/groups are kept empty.
 9. Grouping: "both ... and ...", "all of these", "N things" -> all; "either ... or ...", "any one of these" -> any. Follow the spoken nesting exactly.
 10. Outcome: decision from approve/hold/decline; reason from "as an account takeover" (ACCOUNT_TAKEOVER), "as mule activity" (MULE_ACTIVITY), "as a social engineering scam" (SOCIAL_ENGINEERING_SCAM), "as card testing" (CARD_TESTING), "as a dormant reactivation" (DORMANT_REACTIVATION), "with no fraud reason" (NONE); freeze true only if "freeze the account" is said; stop true for "don't check any further rules", false for "keep checking the rest".
+11. Common traps:
+   - "N percent of (their / the customer's) average monthly outgoing amount" -> txn.amount_pct_of_monthly_avg with value N (never arithmetic on event.amount).
+   - "the memo" / "this event's memo" -> event.memo. Use f.last_out_memo / f.last_memo only when the text says the memo of an EARLIER payment.
+   - Pick the feature whose event types match the words: "MFS cash-outs" alone -> a cash-out feature (f.cashouts_<N>m, f.cash_...); "outgoing payments (transfers, MFS cash-outs, card payments or bill payments)" -> f.out_count_<N>m.
+   - Never drop a condition, even one that is always true (e.g. "is none of an empty list" -> not_in []).
+   - For "undefined:<phrase>" copy the text's words for the unknown thing, without possessives ("the device's trust score" -> "undefined:device trust score").
 
 === THE RULE LANGUAGE AND KEYWORD TABLE (official) ===
 {{RULE_LANGUAGE}}
