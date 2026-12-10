@@ -120,12 +120,62 @@ async def compile_safe(raw: dict) -> CompiledRuleset | None:
 
         def _finish(t: asyncio.Task, key: str = key) -> None:
             _inflight.pop(key, None)
-            if not t.cancelled() and t.exception() is None and t.result() is not None:
+            if not t.cancelled() and t.exception() is None and t.result() is not None                     and not incomplete(t.result()):  # partial: a later copy must retry it
                 if len(_done) >= _MAX_KEPT:
                     _done.pop(next(iter(_done)))
                 _done[key] = t.result()
         task.add_done_callback(_finish)
     return await asyncio.shield(task)
+
+
+def _never() -> object | None:
+    try:
+        from rules.compiler import NEVER  # the condition Dev 2 gives a rule that failed
+        return NEVER
+    except Exception:  # noqa: BLE001 - stub or older rules package
+        return None
+
+
+def failed_rules(rs: CompiledRuleset | None) -> int:
+    """Enabled rules that failed to compile (Dev 2 gives them the shared NEVER condition,
+    matched by identity so a genuine empty `any` from the LLM is never counted)."""
+    never = _never()
+    if rs is None or never is None:
+        return 0
+    return sum(1 for r in rs.rules if r.enabled and r.when is never)
+
+
+def incomplete(rs: CompiledRuleset | None) -> bool:
+    return failed_rules(rs) > 0
+
+
+REPAIR_DELAYS_S = (15.0, 30.0, 60.0, 120.0)
+
+
+async def repair(raw: dict, current: CompiledRuleset | None, apply) -> None:
+    """Background: recompile a ruleset that was installed incomplete (rate limits, timeout)
+    or failed outright, and hand each strictly better result to `apply(rs) -> bool`.
+    Texts that already compiled come from the compiler's per-text cache, so a retry only
+    spends LLM calls on the failed ones. Stops when complete, when apply() returns False
+    (the night moved on to a newer ruleset or ended), or after the last delay."""
+    best = failed_rules(current) if current is not None else None
+    for delay in REPAIR_DELAYS_S:
+        await asyncio.sleep(delay)
+        try:
+            rs = await asyncio.wait_for(compile_safe(raw), 30.0)
+        except Exception as exc:  # noqa: BLE001 - keep trying on the next delay
+            log.warning("ruleset repair attempt failed: %s", exc)
+            continue
+        if rs is None:
+            continue
+        n = failed_rules(rs)
+        if best is None or n < best:
+            if not apply(rs):
+                return
+            log.info("ruleset %s repaired: %d rule(s) still failing", rs.version, n)
+            best = n
+        if n == 0:
+            return
 
 
 def clear_cache() -> None:

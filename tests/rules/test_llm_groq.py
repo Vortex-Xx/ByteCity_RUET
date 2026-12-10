@@ -209,3 +209,19 @@ def test_pinned_model_is_used_alone(monkeypatch):
     asyncio.run(llm.ask("t", model="m-b"))
     asyncio.run(llm.ask("t", ["fix"], model="m-b"))
     assert calls == ["m-b", "m-b"]
+
+
+def test_qwen_output_reservation_stays_under_its_1000_per_minute_limit(monkeypatch):
+    seen = []
+
+    def handler(req):
+        b = json.loads(req.content)
+        seen.append(b["max_tokens"])
+        return _batch_reply(b["model"], b["messages"][1]["content"].count("TEXT "))
+
+    _install(handler, monkeypatch, models="qwen/qwen3.8-27b")
+
+    async def eight():
+        return await asyncio.gather(*(llm.ask(f"hold if the amount is {i} or more") for i in range(8)))
+    asyncio.run(eight())
+    assert seen and all(m <= 900 for m in seen)

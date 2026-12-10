@@ -123,3 +123,10 @@ A1 (decision when several rules match) and A2 (reason_codes when several match) 
 - `tools/burst.py`: with 3 sessions × 30 requests (90 concurrent), all were correct, p50 359 ms and p95 407 ms. With 10 sessions × 30 (300 concurrent), all were correct, p50 1.8 s and p95 2.0 s; the free plan's CPU share is the limit at that size.
 - `tools/fuzz.py --nights 200 --parallel 20` on the current `main` gave 0 invariant violations.
 - **Before grading:** every merge to `main` redeploys and wipes nights in progress. Freeze `main`, or turn off Auto-Deploy in Render → Settings, once the final version is live.
+
+## 16. Groq rate-limit hardening (10 Dec, 20:40 BST)
+- **Bug fixed in `app/rules_adapter.py`:** the shared compile cache used to keep partly failed rulesets (a rule that missed the deadline had `NEVER`). After one rate-limited burst, every later night with the same rules reused the broken copy. Only complete rulesets are kept now (`incomplete()`, matched against `rules.compiler.NEVER` by identity).
+- **Background repair (`rules_adapter.repair`, `pipeline._schedule_repair`):** a ruleset that was installed incomplete, or failed with a 422, is recompiled at +15 s, +45 s, +105 s and +225 s. Texts that already compiled come from the compiler's per-text cache, so each retry only spends LLM calls on the failed ones. A better result is swapped in for later events, unless the night has since received a newer ruleset or ended (`Session.rules_gen`). Tests: `tests/runtime/test_repair.py`.
+- **Live burst (real Groq, in-process):** 6 nights × 8 distinct rules started at once (48 new texts). With the qwen fix below, 31 rules worked right after start, against ~16 before; 45/48 worked by 140 s. Two nights still got 422 at start: the free tier simply has no tokens left in that second.
+- Measured free-tier limits: each gpt-oss model allows about one 8-rule batch per minute (8K tokens/min). **qwen also limits output to 1,000 tokens/min**, and refused every batch until `llm.QWEN_MAX_OUT` (900) was added.
+- I tried token-aware routing and bigger batches: no measured gain (14–16/53 either way), so both were reverted.

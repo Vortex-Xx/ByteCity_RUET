@@ -31,6 +31,9 @@ async def process(s: Session, ev: Event, compiled: "asyncio.Future | None") -> t
     if t in ("SESSION_START", "RULES_UPDATE"):
         rs = await compiled if compiled is not None else None
         s.record(ev, None)
+        s.rules_gen += 1
+        if rs is None or rules_adapter.incomplete(rs):
+            _schedule_repair(s, ev, rs)
         if rs is None:
             return COMPILATION_FAILED  # SESSION_START: ruleset stays None; UPDATE: previous stays
         s.ruleset = rs
@@ -41,6 +44,23 @@ async def process(s: Session, ev: Event, compiled: "asyncio.Future | None") -> t
         s.ended = True
     s.record(ev, None)
     return 200, ack()
+
+
+def _schedule_repair(s: Session, ev: Event, rs: CompiledRuleset | None) -> None:
+    """A ruleset that missed the deadline (Groq free-tier rate limits) keeps compiling in the
+    background; later events of this night use the repaired rules, as long as no newer
+    ruleset has arrived. Better than leaving failed rules dead for the whole night."""
+    raw = ev["config"]["rules"] if ev["type"] == "SESSION_START" else ev["rules"]
+    gen = s.rules_gen
+
+    def apply(new_rs: CompiledRuleset) -> bool:
+        if s.ended or s.rules_gen != gen:
+            return False
+        s.ruleset = new_rs
+        log.info('{"session":"%s","seq":%d,"ruleset_repaired":"%s"}', s.session_id, ev["seq"], new_rs.version)
+        return True
+
+    s.repair_task = asyncio.ensure_future(rules_adapter.repair(raw, rs, apply))
 
 
 def _live_ruleset(s: Session) -> CompiledRuleset:

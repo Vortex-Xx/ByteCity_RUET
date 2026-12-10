@@ -35,6 +35,8 @@ class Session:
     decisions: dict[int, str] = field(default_factory=dict)  # seq -> stored decision
     ended: bool = False
     last_activity: float = field(default_factory=time.monotonic)
+    rules_gen: int = 0  # bumped by every SESSION_START / RULES_UPDATE; guards background repairs
+    repair_task: object | None = None  # keeps the background repair task referenced
 
     @classmethod
     def from_start(cls, ev: Event) -> "Session":

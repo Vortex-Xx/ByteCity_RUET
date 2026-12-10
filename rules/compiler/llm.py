@@ -33,6 +33,7 @@ BAD_MODEL_COOLDOWN_S = 600.0  # unknown or decommissioned model: skip it for 10 
 TPM_LIMIT = int(os.environ.get("COMPILER_TPM_LIMIT", "7000"))  # free tier: 8K (gpt-oss), 7K input (qwen)
 OUT_TOKENS_ONE = 450  # reply budget for one rule (gpt-oss reasoning included)
 OUT_TOKENS_EACH = 170  # extra reply budget per rule in a batch
+QWEN_MAX_OUT = int(os.environ.get("COMPILER_QWEN_MAX_OUT", "900"))  # qwen free tier: 1000 output tokens/min
 BATCH_WINDOW_S = float(os.environ.get("COMPILER_BATCH_WINDOW_S", "0.02"))
 BATCH_MAX = int(os.environ.get("COMPILER_BATCH_MAX", "8"))  # 1 = no batching
 
@@ -115,6 +116,10 @@ async def _call(model: str, system: str, user: str, max_tokens: int = 450) -> st
         extra.update(reasoning_effort="low", include_reasoning=False)
     elif "qwen" in model:  # qwen3: no thinking, nothing but the answer in the reply
         extra.update(reasoning_effort="none", reasoning_format="hidden")
+        # Free tier: qwen also has 1000 OUTPUT tokens/min, and a request whose max_tokens
+        # exceeds it is refused outright ("Request too large"). Its replies have no
+        # reasoning (~90 tokens per rule), so a batch of 8 fits in this cap.
+        base["max_tokens"] = min(max_tokens, QWEN_MAX_OUT)
     try:
         r = await _client().chat.completions.create(**base, **extra)
     except Exception as exc:
