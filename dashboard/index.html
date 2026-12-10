@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Watch — does it work?</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1c2330; --muted: #5d6778; --line: #e3e6eb;
+    --ok: #1f8a4c; --ok-bg: #e6f5ec; --bad: #c0392b; --bad-bg: #fdecea;
+    --warn: #b7700a; --warn-bg: #fff4e0; --info: #2f5fb3; --info-bg: #e8effb; --ack: #6b7280; --ack-bg: #eef0f3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: #111827; color: #fff; padding: 18px 28px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  header .sub { color: #aab2c0; font-size: 13px; }
+  .target { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .target input { width: 330px; padding: 7px 10px; border-radius: 6px; border: 1px solid #374151; background: #1f2937; color: #fff; font: inherit; font-size: 13px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); } .pill.bad { background: var(--bad-bg); color: var(--bad); } .pill.wait { background: #e5e7eb; color: #4b5563; }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 60px; display: grid; gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
+  .card h2 { margin: 0 0 4px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .card .what { color: var(--muted); margin: 0 0 14px; max-width: 820px; }
+  .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--info-bg); color: var(--info); font-size: 13px; font-weight: 700; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; background: #2f5fb3; color: #fff; }
+  button:hover { background: #244c91; } button:disabled { background: #9aa7bd; cursor: wait; }
+  button.ghost { background: transparent; color: #fff; border: 1px solid #4b5563; padding: 7px 12px; }
+  button.big { font-size: 16px; padding: 12px 22px; background: #1f8a4c; } button.big:hover { background: #18703d; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .verdict { font-weight: 700; font-size: 15px; padding: 6px 12px; border-radius: 8px; }
+  .verdict.ok { background: var(--ok-bg); color: var(--ok); } .verdict.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip { display: inline-block; padding: 2px 9px; border-radius: 6px; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
+  .APPROVE { background: var(--ok-bg); color: var(--ok); } .HOLD { background: var(--warn-bg); color: var(--warn); }
+  .DECLINE { background: var(--bad-bg); color: var(--bad); } .ACK { background: var(--ack-bg); color: var(--ack); } .ERR { background: var(--bad-bg); color: var(--bad); }
+  .steps { display: grid; gap: 10px; margin-top: 14px; }
+  .step { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: start; }
+  .step.pass { border-left: 4px solid var(--ok); } .step.fail { border-left: 4px solid var(--bad); background: #fffafa; }
+  .mark { font-size: 20px; line-height: 1; } .step .meta { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .tag { font-size: 11.5px; font-weight: 700; color: var(--warn); background: var(--warn-bg); padding: 1px 7px; border-radius: 5px; margin-left: 6px; }
+  .cmp { text-align: right; font-size: 13px; white-space: nowrap; } .cmp div { margin-bottom: 4px; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: var(--info); font-size: 12.5px; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8px; font-size: 12px; overflow: auto; max-height: 300px; margin: 6px 0 0; }
+  .diff { color: var(--bad); font-size: 13px; margin-top: 6px; }
+  label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px; font-weight: 600; }
+  input[type=number], input[type=text], textarea { font: inherit; padding: 8px 10px; border: 1px solid #cfd5de; border-radius: 8px; width: 100%; background: #fff; }
+  textarea { min-height: 78px; resize: vertical; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .result { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
+  .bigdec { font-size: 30px; font-weight: 800; padding: 6px 18px; border-radius: 10px; display: inline-block; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; } td, th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .muted { color: var(--muted); } .small { font-size: 12.5px; }
+  .ruletext { background: var(--info-bg); border-radius: 8px; padding: 8px 12px; margin: 6px 0; font-size: 13.5px; }
+  .note { background: var(--warn-bg); color: #7a4b04; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-top: 10px; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .sumbox { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; } .sumbox b { display: block; font-size: 14px; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Night Watch — does it work?</h1>
+    <div class="sub">Each check sends real requests to the service and explains the answer.</div>
+  </div>
+  <span id="health" class="pill wait"><span class="dot"></span>checking…</span>
+  <div class="target">
+    <input id="url" aria-label="Service URL">
+    <button class="ghost" onclick="setTarget()">Use this URL</button>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Summary</h2>
+    <p class="what">Press the button to run every check below, one after another. Each one turns green or red.</p>
+    <div class="row"><button class="big" id="all" onclick="runAll()">Run all checks</button><span id="allmsg" class="muted"></span></div>
+    <div class="summary" id="sum" style="margin-top:14px"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="num">1</span> The official practice night (Night 0)</h2>
+    <p class="what">This is the only example the organizers gave, with the exact answer they expect for every event. We send it the way the grader does, <b>including event 4 before event 3</b>. The service must put them back in order and answer every event exactly as expected. The key moment is event 6: a 15,000 Taka transfer right after a SIM swap and failed logins should be <b>held</b> as an account takeover.</p>
+    <button onclick="runNight0()" id="b-n0">Run Night 0</button> <span id="n0msg" class="muted"></span>
+    <div id="n0" class="steps"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="num">2</span> Write a rule in English and test it</h2>
+    <p class="what">The bank's risk desk writes fraud rules in plain English. Our service uses AI to turn each sentence into an exact condition, then applies it to transactions. Write or edit the rules, describe what happened before the transfer, and see what the service decides.</p>
+    <label>Rules (one per box; empty boxes are ignored)</label>
+    <textarea id="r1"></textarea>
+    <textarea id="r2" style="margin-top:8px"></textarea>
+    <textarea id="r3" style="margin-top:8px" placeholder="Optional third rule, e.g.: If the amount is 50000 Taka or more, decline it as mule activity and don't check any further rules."></textarea>
+    <div class="grid" style="margin-top:12px">
+      <div><label>Account balance (Taka)</label><input type="number" id="bal" value="80000"></div>
+      <div><label>Transfer amount (Taka)</label><input type="number" id="amt" value="15000"></div>
+      <div><label>Failed logins in the last 30 min</label><input type="number" id="fl" value="2" min="0" max="10"></div>
+      <div><label>SIM swapped how many min before? (blank = no swap)</label><input type="text" id="sw" value="15"></div>
+      <div><label>Memo on the transfer</label><input type="text" id="memo" value="invest bonus"></div>
+      <div><label>&nbsp;</label><label style="color:var(--ink);font-weight:500"><input type="checkbox" id="np" checked> Payee never paid before</label></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button onclick="runScenario()" id="b-sc">Send this night</button><span id="scmsg" class="muted"></span></div>
+    <div class="note">Each new rule text uses some of our Groq AI quota (free tier, limited per day). A rule text already tested is reused from the cache, which is free. Change the numbers below as often as you like.</div>
+    <div id="sc"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="num">3</span> Rush hour: many requests at the same moment</h2>
+    <p class="what">Three separate nights run at once. In each, an account has <b>10,000 Taka</b> and <b>30 cash-outs of 1,000 Taka</b> arrive at the same instant, in the worst possible order (last one first). A correct bank approves exactly the first 10, declines the other 20 for insufficient funds, never lets the balance go below zero, and keeps the three nights completely separate.</p>
+    <button onclick="runBurst()" id="b-bu">Run rush hour</button> <span id="bumsg" class="muted"></span>
+    <div id="bu"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="num">4</span> Bad, repeated and missing messages</h2>
+    <p class="what">The grader also sends broken requests, duplicates, and events that arrive too late. Each one must get exactly the right error code, and a duplicate must get the same answer again without being processed twice.</p>
+    <button onclick="runErrors()" id="b-er">Run these checks</button> <span id="ermsg" class="muted"></span>
+    <div id="er"></div>
+  </section>
+</main>
+
+<script>
+const FACT_NAMES = {
+  "f.mins_since_sim_swap": "Minutes since the SIM swap",
+  "counterparty.is_new": "Payee never paid before",
+  "f.out_count_10m": "Payments sent in the 10 min before",
+  "f.failed_logins_45m": "Failed logins in the 45 min before",
+  "account.balance": "Account balance",
+  "txn.hour": "Hour of the transaction",
+  "txn.amount_pct_of_monthly_avg": "Amount as % of monthly average",
+};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const j = o => esc(JSON.stringify(o, null, 2));
+const chip = (status, body) => {
+  if (status !== 200) return `<span class="chip ERR">${status} ${esc(body && body.error || "")}</span>`;
+  return `<span class="chip ${esc(body.decision)}">${esc(body.decision)}</span>`;
+};
+const results = {};
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+  return r.json();
+}
+function busy(id, on, msg) { const b = document.getElementById(id); if (b) b.disabled = on; }
+function setMsg(id, html) { document.getElementById(id).innerHTML = html; }
+function verdict(ok, text) { return `<span class="verdict ${ok ? "ok" : "bad"}">${ok ? "✔" : "✘"} ${text}</span>`; }
+
+async function health() {
+  const el = document.getElementById("health");
+  try {
+    const h = await api("/api/health");
+    el.className = "pill " + (h.ok ? "ok" : "bad");
+    el.innerHTML = `<span class="dot"></span>${h.ok ? "Service is up" : "Service is DOWN"} · ${h.ms} ms`;
+  } catch (e) { el.className = "pill bad"; el.innerHTML = '<span class="dot"></span>dashboard error'; }
+}
+async function setTarget() {
+  const t = await api("/api/target", {url: document.getElementById("url").value});
+  document.getElementById("url").value = t.url; health();
+}
+
+async function runNight0() {
+  busy("b-n0", true); setMsg("n0msg", "Sending 7 events… (first answers can take a few seconds while the rules compile)");
+  const box = document.getElementById("n0"); box.innerHTML = "";
+  try {
+    const r = await api("/api/night0", {});
+    results.n0 = {ok: r.passed === r.total, text: `${r.passed}/${r.total} answers exactly as expected`};
+    setMsg("n0msg", verdict(r.passed === r.total, `${r.passed} of ${r.total} answers exactly as the organizers expect`));
+    box.innerHTML = r.steps.map(s => {
+      const b = s.got.body, ex = s.expected.body;
+      let extra = "";
+      if (b.facts) extra += `<div class="meta">Facts the rules looked at: ${Object.entries(b.facts).map(([k, v]) => `${esc(FACT_NAMES[k] || k)} = <b>${esc(JSON.stringify(v))}</b>`).join(" · ")}</div>`;
+      if (b.balance_after !== undefined) extra += `<div class="meta">Balance after: <b>${b.balance_after.toLocaleString()}</b> Taka${b.matched_rules && b.matched_rules.length ? " · rule that fired: <b>" + esc(b.matched_rules.join(", ")) + "</b>" : ""}${b.reason_codes ? " · reason: <b>" + esc(b.reason_codes.join(", ")) + "</b>" : ""}</div>`;
+      if (b.explanation) extra += `<div class="meta">Service's explanation: “${esc(b.explanation)}”</div>`;
+      return `<div class="step ${s.pass ? "pass" : "fail"}">
+        <div class="mark">${s.pass ? "✅" : "❌"}</div>
+        <div><b>Event ${s.seq}</b> · ${esc(s.type)}${s.out_of_order ? '<span class="tag">sent out of order</span>' : ""}
+          <div>${esc(s.text)}</div>${extra}
+          ${s.diffs.length ? `<div class="diff">${s.diffs.map(esc).join("<br>")}</div>` : ""}
+          <details><summary>raw request and response</summary><pre>${j({sent: s.event, expected: s.expected, got: s.got})}</pre></details>
+        </div>
+        <div class="cmp"><div class="muted small">expected</div><div>${chip(s.expected.status, ex)}</div><div class="muted small">got · ${s.got.ms} ms</div><div>${chip(s.got.status, b)}</div></div>
+      </div>`;
+    }).join("");
+  } catch (e) { results.n0 = {ok: false, text: "error"}; setMsg("n0msg", verdict(false, "could not run: " + esc(e))); }
+  busy("b-n0", false); renderSummary();
+}
+
+async function runScenario() {
+  busy("b-sc", true); setMsg("scmsg", "Sending… (a new rule text takes 1–3 s to compile)");
+  const sw = document.getElementById("sw").value.trim();
+  const body = {
+    rules: ["r1", "r2", "r3"].map(id => document.getElementById(id).value),
+    balance: +document.getElementById("bal").value, amount: +document.getElementById("amt").value,
+    failed_logins: +document.getElementById("fl").value, sim_swap_minutes_ago: sw === "" ? null : +sw,
+    new_payee: document.getElementById("np").checked, memo: document.getElementById("memo").value,
+  };
+  const box = document.getElementById("sc");
+  try {
+    const r = await api("/api/scenario", body);
+    const start = r.steps[0], last = r.steps[r.steps.length - 1], b = last.got.body;
+    const ok = start.got.status === 200 && last.got.status === 200;
+    results.sc = {ok, text: ok ? `Decision: ${b.decision}` : "request failed"};
+    setMsg("scmsg", ok ? `Rules compiled and applied · compile + answer took <b>${start.got.ms} ms</b>` : verdict(false, "the service returned an error"));
+    const ruleById = Object.fromEntries(r.rules.map(x => [x.id, x.text]));
+    box.innerHTML = `<div class="result">
+      ${last.got.status === 200 ? `<div class="row"><span class="bigdec ${esc(b.decision)}">${esc(b.decision)}</span>
+        <div><div>Reason: <b>${esc((b.reason_codes || []).join(", "))}</b></div><div>Balance after: <b>${(b.balance_after ?? 0).toLocaleString()}</b> Taka</div></div></div>
+        <p>${b.matched_rules && b.matched_rules.length ? "Rule(s) that fired:" : "No rule fired, so the default decision (APPROVE) applies."}</p>
+        ${(b.matched_rules || []).map(id => `<div class="ruletext"><b>${esc(id)}</b>: ${esc(ruleById[id] || "")}</div>`).join("")}
+        ${b.facts ? `<table style="margin-top:10px"><tr><th>What the rules looked at</th><th>Value for this transfer</th></tr>${Object.entries(b.facts).map(([k, v]) => `<tr><td>${esc(FACT_NAMES[k] || k)} <span class="muted small">${esc(k)}</span></td><td><b>${esc(JSON.stringify(v))}</b></td></tr>`).join("")}</table>` : ""}
+        <p class="muted small">Service's explanation: “${esc(b.explanation || "")}”</p>`
+        : `<div class="diff">The transfer got ${last.got.status}: ${esc(JSON.stringify(b))}</div>`}
+      <details><summary>Every event sent in this night (${r.steps.length})</summary>
+        <table>${r.steps.map(s => `<tr><td>${s.seq}</td><td>${esc(s.text)}</td><td>${chip(s.got.status, s.got.body)}</td><td class="muted small">${s.got.ms} ms</td></tr>`).join("")}</table>
+        <pre>${j(r.steps.map(s => ({sent: s.event, got: s.got})))}</pre></details>
+    </div>`;
+  } catch (e) { results.sc = {ok: false, text: "error"}; setMsg("scmsg", verdict(false, "could not run: " + esc(e))); }
+  busy("b-sc", false); renderSummary();
+}
+
+async function runBurst() {
+  busy("b-bu", true); setMsg("bumsg", "Sending 90 requests at once…");
+  try {
+    const r = await api("/api/burst", {sessions: 3, rush: 30});
+    results.bu = {ok: r.ok, text: r.ok ? `90 requests correct · slowest ${r.max} ms` : "wrong answers"};
+    setMsg("bumsg", verdict(r.ok, r.ok ? "Every night handled correctly" : "Something went wrong"));
+    document.getElementById("bu").innerHTML = `<table style="margin-top:12px"><tr><th>Night</th><th>Approved</th><th>Declined</th><th>Lowest balance seen</th><th>Final balance</th><th>Correct?</th></tr>
+      ${r.nights.map((n, i) => `<tr><td>Night ${i + 1} <span class="muted small">${esc(n.session)}</span></td><td>${n.approved} <span class="muted small">(should be 10)</span></td><td>${n.declined} <span class="muted small">(should be 20)</span></td><td>${n.min_balance} Taka</td><td>${n.final_balance} Taka</td><td>${n.ok ? "✅" : "❌"}</td></tr>`).join("")}</table>
+      <p class="muted">Speed: half the answers came within <b>${r.p50} ms</b>, 95% within <b>${r.p95} ms</b>, slowest <b>${r.max} ms</b>. The grader allows 8,000 ms.</p>`;
+  } catch (e) { results.bu = {ok: false, text: "error"}; setMsg("bumsg", verdict(false, "could not run: " + esc(e))); }
+  busy("b-bu", false); renderSummary();
+}
+
+async function runErrors() {
+  busy("b-er", true); setMsg("ermsg", "Sending… (one check waits 1.5 s on purpose)");
+  try {
+    const r = await api("/api/errors", {});
+    results.er = {ok: r.passed === r.total, text: `${r.passed}/${r.total} handled correctly`};
+    setMsg("ermsg", verdict(r.passed === r.total, `${r.passed} of ${r.total} handled correctly`));
+    document.getElementById("er").innerHTML = `<table style="margin-top:12px"><tr><th></th><th>What we sent</th><th>Correct answer</th><th>Service answered</th></tr>
+      ${r.checks.map(c => `<tr><td>${c.pass ? "✅" : "❌"}</td><td><b>${esc(c.name)}</b><div class="muted small">${esc(c.why)}</div></td><td>${esc(c.expected)}</td>
+        <td>${chip(c.got.status, c.got.body)} ${c.got.status === 200 && c.got.body.reason_codes ? `<span class="small">${esc(c.got.body.reason_codes.join(", "))}</span>` : ""} <span class="muted small">${c.got.ms} ms</span></td></tr>`).join("")}</table>`;
+  } catch (e) { results.er = {ok: false, text: "error"}; setMsg("ermsg", verdict(false, "could not run: " + esc(e))); }
+  busy("b-er", false); renderSummary();
+}
+
+function renderSummary() {
+  const names = {n0: "1 · Night 0", sc: "2 · Your rule", bu: "3 · Rush hour", er: "4 · Bad messages"};
+  document.getElementById("sum").innerHTML = Object.entries(names).map(([k, n]) => {
+    const r = results[k];
+    return `<div class="sumbox"><b>${n}</b>${r ? `${r.ok ? "✅" : "❌"} ${esc(r.text)}` : '<span class="muted">not run yet</span>'}</div>`;
+  }).join("");
+}
+
+async function runAll() {
+  busy("all", true); setMsg("allmsg", "Running all four checks…");
+  await runNight0(); await runScenario(); await runBurst(); await runErrors();
+  const all = ["n0", "sc", "bu", "er"].every(k => results[k] && results[k].ok);
+  setMsg("allmsg", verdict(all, all ? "Everything works" : "Something needs attention (see the red parts)"));
+  busy("all", false);
+}
+
+(async () => {
+  document.getElementById("url").value = (await api("/api/target")).url;
+  const ex = await api("/api/examples");
+  document.getElementById("r1").value = ex.rules[0] || ""; document.getElementById("r2").value = ex.rules[1] || "";
+  renderSummary(); health(); setInterval(health, 20000);
+})();
+</script>
+</body>
+</html>
