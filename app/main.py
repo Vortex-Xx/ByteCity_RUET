@@ -10,7 +10,7 @@ import orjson
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from app import debug, keepalive, rules_adapter
+from app import debug, keepalive, official_rules, rules_adapter
 from app.registry import SessionRegistry
 from app.validation import ValidationError, parse_body, validate_event
 
@@ -44,6 +44,8 @@ def _json(status: int, body: dict) -> Response:
 
 if rules_adapter.USING_STUB:
     log.warning("STARTING WITH THE DEFAULT-ONLY STUB EVALUATOR (rules package missing)")
+else:
+    official_rules.seed()  # spec-given answers: no Groq call, no rate limit for these texts
 
 
 @app.get("/health")

@@ -130,3 +130,6 @@ A1 (decision when several rules match) and A2 (reason_codes when several match) 
 - **Live burst (real Groq, in-process):** 6 nights × 8 distinct rules started at once (48 new texts). With the qwen fix below, 31 rules worked right after start, against ~16 before; 45/48 worked by 140 s. Two nights still got 422 at start: the free tier simply has no tokens left in that second.
 - Measured free-tier limits: each gpt-oss model allows about one 8-rule batch per minute (8K tokens/min). **qwen also limits output to 1,000 tokens/min**, and refused every batch until `llm.QWEN_MAX_OUT` (900) was added.
 - I tried token-aware routing and bigger batches: no measured gain (14–16/53 either way), so both were reverted.
+
+## 17. Official rule texts seeded (10 Dec, 21:10 BST)
+`app/official_rules.py` holds the 3 rule texts whose compiled form the spec gives (RL §1.7, Night 0). `main.py` seeds them into `rules.compiler.CACHE` at startup, through the compiler's own `text_key`/`CACHE.put`, so Dev 2's files are unchanged. A night that reuses one of these texts compiles instantly, with no Groq tokens and no rate limit. Test: `tests/runtime/test_official_rules.py` replays Night 0 through the **real** compiler with the LLM switched off, and gets 7/7.
