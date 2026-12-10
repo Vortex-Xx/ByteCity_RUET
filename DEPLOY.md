@@ -2,20 +2,27 @@
 
 Non-negotiables (BLUEPRINT A9, A10, 14):
 - **Exactly one instance, one worker.** All night state is in process memory. Two instances or workers split nights and break every check.
-- **Never sleeps** for the 48 h window (10 Dec 22:00 → 12 Dec 22:00 BST). Free tiers that idle-sleep are not acceptable.
+- **Never sleeps** for the 48 h window (10 Dec 22:00 → 12 Dec 22:00 BST). A sleep or restart wipes every night in progress, and waking up takes about a minute, which fails the 8 s limit.
 - **Pick the host by 18:45 and deploy now.** The base URL is locked at submission, so it can't be changed after 22:00.
 - Secrets (`ANTHROPIC_API_KEY`, `COMPILER_MODEL`) go in the host's dashboard and are never committed.
 
 The image is `Dockerfile` (python:3.12-slim, `uvicorn --workers 1`, honours `$PORT`). It was built and tested locally on 10 Dec: `/health` ok, Night 0 runtime fields ok, 3×30 burst correct.
+
+## Chosen: Render free plan + keep-alive (team decision, 10 Dec)
+Render's free plan spins down after **15 minutes with no inbound traffic**. Two independent pingers keep it awake:
+1. **External monitor (primary):** UptimeRobot or cron-job.org, `GET https://<app>.onrender.com/health` every 5 min. This is the only one that can also *wake* the service if it ever sleeps.
+2. **Self-ping (backup):** set `KEEPALIVE_URL=https://<app>.onrender.com/health` in Render's Environment. The server calls its own **public** URL every `KEEPALIVE_INTERVAL_S` (240 s), so the request comes in through Render's load balancer and counts as inbound traffic. Code: `app/keepalive.py`. It is off when the variable is empty.
+
+Steps: render.com → New → Web Service → repo `Vortex-Xx/ByteCity_RUET`, branch `main`, runtime **Docker**, instance type **Free**, health check path `/health`. Add `ANTHROPIC_API_KEY` and `COMPILER_MODEL`. After the first deploy, copy the `.onrender.com` URL into `KEEPALIVE_URL`, which redeploys. Then add the external monitor.
+Free builds are slow: deploy early, not at 21:30. Free instances have about 0.1 CPU, which is enough (under 2 ms of CPU per request).
 
 ## Option A — Railway (`railway.json`)
 1. railway.com → New Project → Deploy from GitHub repo → `Vortex-Xx/ByteCity_RUET`, branch `main`.
 2. Variables: `ANTHROPIC_API_KEY`, `COMPILER_MODEL`, `LOG_LEVEL=INFO`.
 3. Settings → Networking → Generate Domain. Check that Serverless/App Sleeping is **off** and Replicas is **1**.
 
-## Option B — Render (`render.yaml`)
-1. render.com → New → Blueprint → this repo. Plan **Starter** (the free plan sleeps).
-2. Set `ANTHROPIC_API_KEY` and `COMPILER_MODEL` in Environment. Keep Instances at 1 and autoscaling off.
+## Option B — Render via Blueprint (`render.yaml`)
+render.com → New → Blueprint → this repo. It creates the same Free service as above. Fill in the `sync: false` variables in the dashboard.
 
 ## Option C — Fly.io (`fly.toml`)
 ```
