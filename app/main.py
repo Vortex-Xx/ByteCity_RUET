@@ -1,0 +1,55 @@
+"""HTTP layer: GET /health, POST /decide (Problem Statement 5). Run with ONE worker."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+
+import orjson
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
+
+from app import rules_adapter
+from app.registry import SessionRegistry
+from app.validation import ValidationError, parse_body, validate_event
+
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
+                    format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("nightwatch")
+
+MAX_BODY = 256 * 1024
+
+app = FastAPI(title="Night Watch", docs_url=None, redoc_url=None, openapi_url=None)
+registry = SessionRegistry()
+
+
+def _json(status: int, body: dict) -> Response:
+    try:
+        data = orjson.dumps(body)
+    except TypeError:  # integers above 64 bits
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+    return Response(content=data, status_code=status, media_type="application/json")
+
+
+if rules_adapter.USING_STUB:
+    log.warning("STARTING WITH THE DEFAULT-ONLY STUB EVALUATOR (rules package missing)")
+
+
+@app.get("/health")
+async def health() -> Response:
+    return _json(200, {"status": "ok"})
+
+
+@app.post("/decide")
+async def decide(request: Request) -> Response:
+    raw = await request.body()
+    try:
+        if len(raw) > MAX_BODY:
+            raise ValidationError("MALFORMED_JSON", detail="body too large")
+        ev = parse_body(raw)
+        validate_event(ev)
+        status, body = await registry.handle(ev)
+    except ValidationError as e:
+        log.info("rejected %s %s", e.code, e.detail)
+        return _json(e.status, {"error": e.code})
+    return _json(status, body)
