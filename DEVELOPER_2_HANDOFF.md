@@ -1,0 +1,75 @@
+# DEVELOPER_2_HANDOFF.md — Rules (Dev 2)
+
+Status: P0-7, P0-8, P0-9, P0-10 and P1-1 are built and unit-tested offline (75 tests pass).
+**Not yet verified:** the live LLM compiler against the real API. Run `tests/rules/run_corpus_live.py` with a key (see below).
+
+## Modules implemented
+| Module | What it does |
+|---|---|
+| `rules/keywords.py` | The keyword table as data: event types, built-in keys, and the **feature registry** (49 keys; the `{N}` rows are expanded). Strict-type helpers: `is_int` (bool is never a number), `same_value`, `type_tag`, `get_path`, `event_time`. |
+| `rules/features.py` | `compute_feature(name, ev, history)`: one generic function for every feature kind (count, distinct, sum, max, latest, mins_since). Windows include both ends `[t-W, t]`; the current event is counted only for the `include_current` rows; a missing key on the current event makes the feature missing. |
+| `rules/builtins.py` | `compute_builtin(name, ev, ctx)`: `account.balance`, `txn.hour` (Dhaka clock), `txn.geo_is_home`, `txn.amount_pct_of_monthly_avg`, and `counterparty.is_new`, `.first_seen_days` (Dhaka calendar), `.confirmed_fraud`, `.mins_since_beneficiary_add`. |
+| `rules/evaluator.py` | `evaluate(rs, ev, ctx) -> EvalResult`. Strict operators per RL §1.4. Rules are sorted by `(priority, id)`, disabled rules are skipped, and stop is honoured. `facts` holds the built-ins and features read by **all enabled** rules, in the order they first appear, with no `event.*` keys and no unknown keys. Decision and reason aggregation follow `contracts.DECISION_POLICY` and `REASON_POLICY`. |
+| `rules/compiler/` | `compile_ruleset(raw)` (async) and `prefetch(raw)`. Each enabled rule text goes to Claude for the condition; decision, reason, freeze and stop come from **regexes** on the text. The deterministic verifier (`verify.py`) then checks shape, keywords, operator and value types, that every number in the text is used, and that every quoted string is used exactly. A failed check is retried with the problems fed back (up to 3 attempts). All rules compile in parallel within `COMPILE_BUDGET_S`. Results are cached by text hash, in memory and optionally on disk. |
+
+## Files created
+`rules/__init__.py`, `rules/keywords.py`, `rules/features.py`, `rules/builtins.py`, `rules/evaluator.py`,
+`rules/compiler/{__init__,llm,verify,outcome,cache}.py`, `rules/compiler/prompt.md`, `rules/compiler/rule_language.txt` (RL §1.3–§2, extracted from the PDF),
+`tests/rules/{test_evaluator,test_features,test_compiler_night0,test_corpus_offline}.py`, `tests/rules/run_corpus_live.py`, `tests/rules/corpus/corpus.json` (15 hand-checked cases), `fixtures/Night_Watch_Night_0.json`, `conftest.py`.
+
+## Files modified / shared
+- `contracts.py` in this folder is a **placeholder copy** of BLUEPRINT §10.2. **Use Dev 1's version; do not commit mine over it.**
+- `requirements.dev2.txt` lists what Dev 2 needs. Append `anthropic` to the shared `requirements.txt`.
+
+## API exposed (to Dev 1)
+```python
+from rules import compile_ruleset, evaluate, prefetch
+rs = await compile_ruleset(raw_ruleset)   # CompiledRuleset; raises CompilationError only if EVERY enabled rule failed
+res = evaluate(rs, event, RuleCtx(history, balance_before, confirmed_fraud_payees))
+prefetch(raw_ruleset)                     # fire-and-forget; call when a SESSION_START / RULES_UPDATE ARRIVES, even if buffered
+```
+
+## Required actions from Developer 1
+1. Call `rules.prefetch(event["rules"])` (or `event["config"]["rules"]`) as soon as the event **arrives**, before sequencing (BLUEPRINT D4).
+2. `RuleCtx.history` must **exclude** the current event and include every processed valid event of every type (LOGIN, SIM_SWAP, RULES_UPDATE…).
+3. `evaluate` returns `freeze=True` if any matched DECLINE rule freezes. The pipeline must still check that the **final** decision is DECLINE (PS §10.2 step 6).
+4. If you add `_t` (epoch seconds) to events, it is used. Otherwise `ts` is parsed. `event._*` keys are never treated as event fields.
+5. Run `uvicorn` with one worker. The compile cache and in-flight de-duplication live in process memory.
+
+## Database interactions
+None. The rules package only reads `RuleCtx`. The optional disk cache is a JSON file at `COMPILER_CACHE_PATH`.
+
+## Environment variables
+| Var | Default | Meaning |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Required for compiling uncached texts |
+| `COMPILER_MODEL` | `claude-sonnet-5-5` | Switch to `claude-haiku-5-5` if latency is too high |
+| `COMPILE_BUDGET_S` | `6.5` | Wall-clock budget per ruleset (the request limit is 8 s) |
+| `COMPILER_MAX_ATTEMPTS` | `3` | LLM attempts per rule text |
+| `COMPILER_CALL_TIMEOUT_S` | `5.5` | Timeout per API call |
+| `COMPILER_CACHE_PATH` | unset | For example `/data/compiled.json`, so a restart keeps compiled rules |
+
+## Setup and execution
+```bash
+pip install -r requirements.dev2.txt
+python -m pytest -q tests/rules                           # offline, about 0.2 s
+ANTHROPIC_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and latency
+```
+
+## Tests performed and results (offline)
+- 27 leaf-operator cases: `True` vs `1`, the string `"7000"` vs `7000`, missing under `neq`/`not_in`, empty lists, NFC and Bangla `contains_any`, numbers above 32 bits.
+- Groups: an empty `all` is true and an empty `any` is false; `not` over a missing fact is true; unknown keys are missing.
+- Ordering (ties broken by id), stop, severity aggregation, reason de-duplication, freeze, default, disabled rules, fact filtering.
+- Features: inclusive window edges, current event included vs excluded, key scoping, missing key, distinct, max, sum, latest, mins_since, and the 100 and 10000 filters.
+- Built-ins: Dhaka hour after midnight, Dhaka calendar days, `avg_monthly_out = 0`, confirmed fraud, beneficiary-add minutes.
+- **Night 0 seq 6 end to end** with a scripted LLM: decision, reasons, matched rules and `facts` (values **and** key order) match the reference exactly.
+- Compiler: the verifier catches a perturbed amount (50000→5000) and a wrong window (10→15); retry with feedback, then a cache hit; partial failure gives a rule that never matches; total failure raises `CompilationError`.
+- Corpus (15 texts): the regex outcome matches all 15; the verifier accepts all the expected ASTs.
+
+**Result: 75 passed.**
+
+## Known limitations / outstanding
+- Live LLM accuracy and latency are **not yet measured**. This is the first thing to run once a key is available.
+- A1/A2 (aggregation across several matching rules) are still guesses behind the contract flags. Waiting on the organizers.
+- If the regex finds no single decision, reason or stop, the LLM's value is used. If the LLM also gives nothing usable, the rule fails and never matches.
+- Dual-model agreement (P2-1) is not built.
