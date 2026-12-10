@@ -1,0 +1,16 @@
+# Render Blueprint. The free plan SLEEPS after 15 min idle: use "starter" or higher.
+services:
+  - type: web
+    name: nightwatch
+    runtime: docker
+    plan: starter
+    region: singapore
+    numInstances: 1          # ONE instance: session state is in memory
+    healthCheckPath: /health
+    envVars:
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ANTHROPIC_API_KEY
+        sync: false          # set in the dashboard, never in git
+      - key: COMPILER_MODEL
+        sync: false

@@ -18,7 +18,7 @@ Branch: `d1/runtime`. Status at 18:40 BST, 10 Dec 2026: **runtime feature-comple
 | P1-5 Explanation renderer | Done | `app/explain.py` |
 | Burst/load tool for M5 | Done | `tools/burst.py` |
 | Rules integration point | Done (adapter + labelled stub) | `app/rules_adapter.py` |
-| P0-1 Deploy over HTTPS + uptime monitor | **Not done — needs the team's hosting account** | Dockerfile ready |
+| P0-1 Deploy over HTTPS + uptime monitor | **Not done — needs the team's hosting account** | Image built and tested locally; `fly.toml`, `render.yaml`, `railway.json`, `DEPLOY.md` |
 
 ## 2. Files created
 `contracts.py`, `app/{__init__,main,validation,registry,sequencer,session,pipeline,explain,rules_adapter}.py`,
@@ -72,7 +72,8 @@ docker build -t nightwatch . && docker run -p 8000:8000 -e ANTHROPIC_API_KEY=...
   - Night 0 replay: 6/7. Seq 6 differs only because the server ran without the `rules/` package, so it used the default-only stub (expected). Every runtime-owned field (statuses, ACKs, `balance_after` path) matched.
   - Burst: 3 sessions × 30 requests, all correct, p95 0.41 s. 10 × 30 is also correct.
   - In-process server time is under 2 ms per request; the rest is local client overhead.
-- **Not tested:** the Docker image (Docker Desktop was not running on this machine), any deployed URL, and the real `rules/` package (not merged yet).
+- Docker image: built (236 MB) and run locally, `/health` ok, Night 0 6/7 (seq 6 = stub, expected), 3×30 burst correct.
+- **Not tested:** any deployed URL, and the real `rules/` package (not merged yet).
 
 ## 10. Design decisions and spec interpretations (runtime side)
 - **Order of checks:** body → `type` (absent → MISSING_FIELD, non-string or unknown → UNKNOWN_TYPE) → envelope → type fields → UNKNOWN_SESSION → UNKNOWN_ACCOUNT → sequencer. An event with a 400 changes nothing and is not stored.
