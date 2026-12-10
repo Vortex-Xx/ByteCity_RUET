@@ -19,7 +19,7 @@ Branch: `d1/runtime`. Status at 19:55 BST, 10 Dec 2026: **runtime feature-comple
 | Burst/load tool for M5 | Done | `tools/burst.py` |
 | Keep-alive self-ping for Render free | Done, tested on a real server | `app/keepalive.py` |
 | Rules integration point | Done (adapter + labelled stub) | `app/rules_adapter.py` |
-| P0-1 Deploy over HTTPS + uptime monitor | Done: Render free plan, Singapore, Docker, auto-deploys from `main`. `KEEPALIVE_URL` self-ping every 240 s (seen in Render logs) plus GitHub Actions ping every 5 min (manual run returned 200) | `render.yaml`, `DEPLOY.md`, `.github/workflows/keepalive.yml` |
+| P0-1 Deploy over HTTPS + uptime monitor | Done: Render free plan, Singapore, Docker, auto-deploys from `main`. `KEEPALIVE_URL` self-ping every 240 s (seen in Render logs) plus an UptimeRobot monitor on `/health` every 5 min with email alerts (first check Up). The GitHub Actions pinger (manual run returned 200) is disabled, because its schedule never fired on time | `render.yaml`, `DEPLOY.md`, `.github/workflows/keepalive.yml` |
 | P2-3 `/debug/session/{id}` timeline for the video | Done. Returns 404 unless `DEBUG_SECRET` is set and sent as `X-Debug-Secret`; read-only | `app/debug.py`, `tests/runtime/test_debug.py` |
 | P2-2 JSONL journal | **Not built, on purpose.** Render's free plan has no persistent disk, so a restart or redeploy wipes the journal along with memory | — |
 | README (runtime sections) | Done. The rules section is a summary for Dev 2 to check | `README.md` |

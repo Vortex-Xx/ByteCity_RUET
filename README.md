@@ -68,7 +68,7 @@ Tools: `tools/replay.py` (replays a night file, honouring its out-of-order waves
 
 ## Deployment
 
-Docker (`Dockerfile`, python:3.12-slim, `uvicorn --workers 1`) on Render, Singapore region, free plan. Two keep-alives keep it from sleeping: the service pings its own `/health` every 4 minutes (`KEEPALIVE_URL`), and a GitHub Actions workflow (`.github/workflows/keepalive.yml`) pings it every 5 minutes. Environment: `GROQ_API_KEY` (secret, set in the dashboard), `KEEPALIVE_URL`, and optionally `DEBUG_SECRET`. See `DEPLOY.md`.
+Docker (`Dockerfile`, python:3.12-slim, `uvicorn --workers 1`) on Render, Singapore region, free plan. Two keep-alives keep it from sleeping: the service pings its own `/health` every 4 minutes (`KEEPALIVE_URL`), and an UptimeRobot monitor checks `/health` every 5 minutes and emails the team if it fails. (`.github/workflows/keepalive.yml` is a backup pinger, disabled because GitHub's schedule is unreliable.) Environment: `GROQ_API_KEY` (secret, set in the dashboard), `KEEPALIVE_URL`, and optionally `DEBUG_SECRET`. See `DEPLOY.md`.
 
 **Known limit:** state is in memory, so a restart or redeploy loses nights that are in progress. It runs as a single instance by design.
 
