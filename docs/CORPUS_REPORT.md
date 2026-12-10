@@ -1,19 +1,18 @@
-# Dev 2 — Compiler Corpus & Feature Audit Report
+# Dev 2 — Compiler Corpus, Feature & Evaluator Audit Report
 
-**Branch:** `d2/corpus` (rebased on `origin/main` @ `5ee9d52`, including the Groq compiler switch)
-**Test suite status:** `304 passed, 2 xfailed` via `.venv/Scripts/python -m pytest -q` (plus 1 strict xfail in `tests/rules/xfail_verify_comma_numbers.py`)
+**Branch:** `d2/corpus` (rebased on `origin/main` @ `e18b73f`)
 
 ---
 
-## 1. Compiler Paraphrase Corpus (Task 1 — BLUEPRINT P1-2)
+## 1. Compiler Paraphrase Corpus (53 cases — BLUEPRINT P1-2)
 
 - **File:** `tests/rules/corpus/corpus.json`
 - **Offline verification:** `tests/rules/test_corpus_offline.py`
 - **Total cases:** **53** (15 original + 38 new hand-authored cases)
 - **Offline results:**
-  - `test_outcome_regex`: **53 / 53 passed** (100% deterministic regex extraction of `decision`, `reason`, `freeze`, `stop`)
-  - `test_verifier_accepts_expected`: **50 passed, 2 strict xfailed** (the 2 comma-grouped Taka amount cases; see Bugs below)
-  - `test_corpus_size_and_coverage`: **passed** (verifies ≥ 45 cases, ≥ 3 `undefined:<phrase>` cases, `event.*`, all 8 `BUILTIN_KEYS`, and all 49 `FEATURES`)
+  - `test_outcome_regex`: **53 / 53 passed**
+  - `test_verifier_accepts_expected`: **52 / 52 passed** (Claude's `6a582dd` fixed comma-grouped Taka amounts `"50,000"` and `"100,000"`; `xfail_verify_comma_numbers.py` removed)
+  - `test_corpus_size_and_coverage`: **passed** (≥ 45 cases, ≥ 3 `undefined:<phrase>` cases, `event.*`, all 8 `BUILTIN_KEYS`, and all 49 `FEATURES`)
 
 ### Coverage Summary
 - **Conventions (each covered ≥ 2× with distinct wording):**
@@ -27,33 +26,15 @@
   - Comma-formatted Taka amounts: `"50,000 Taka"` → `50000`, `"100,000 Taka"` → `100000`
   - Strict JSON types: `true` vs `1`, `"7000"` vs `7000`, >32-bit integer `5000000000`
   - Outcomes: all 3 decisions (`APPROVE`, `HOLD`, `DECLINE`), all 6 reason codes, `freeze: true/false`, `stop: true/false`
-- **Keyword table families:**
-  - `event.*`: 23 distinct event paths (`event.type`, `event.amount`, `event.account_id`, `event.customer.*`, `event.geo`, `event.device_id`, `event.rail`, `event.memo`, `event.counterparty.*`, `event.agent_id`, `event.merchant.*`, `event.entry_mode`, `event.biller_category`)
-  - `account.*`: `account.balance`
-  - `txn.*`: `txn.hour`, `txn.geo_is_home`, `txn.amount_pct_of_monthly_avg`
-  - `counterparty.*`: `counterparty.is_new`, `counterparty.first_seen_days`, `counterparty.confirmed_fraud`, `counterparty.mins_since_beneficiary_add`
-  - `f.*`: **all 49/49** expanded feature keys, including all `{N}` window variants (`failed_logins_{20,30,45,60}m`, `out_count_{10,15,20,25,30}m`, `out_sum_{15,30,60,90}m`) and all `include_current` variants
-- **Undefined phrases (RL §1.6 item 5):**
-  - 3 new cases using `"undefined:<phrase>"` (`undefined:credit score`, `undefined:payee reputation rating`, `undefined:device trust score`, `undefined:anomaly index`) in addition to the existing undefined-window (`f.failed_logins_15m`) and `when_any_undefined` cases.
+- **Keyword table families:** `event.*` (23 paths), all **8/8** built-ins, all **49/49** expanded `f.*` features including all `{N}` window variants, and **3** new `"undefined:<phrase>"` cases.
 
 ---
 
-## 2. RL §2 Feature & Built-in Audit (Task 2)
+## 2. RL §2 Feature & Built-in Audit
 
 - **File:** `tests/rules/test_features_audit.py`
-- **Audit tests:** **58 / 58 passed** (0 mismatches against RL §2)
-- **Scope audited:**
-  - Registry completeness: exact match of all 8 `BUILTIN_KEYS`, all 49 `FEATURES`, all 36 `EVENT_FIELDS`, plus verification that undefined windows (`f.failed_logins_15m`, `f.out_count_5m`, `f.out_sum_10m`, etc.) return `None`.
-  - Every built-in fact (8 tests): money-out / transfer gating, floor division (`max(1, avg_monthly_out)`), strict `bool != int`, Dhaka (`+06:00`) clock hour (`00:00`–`23:59`) and calendar day midnight crossover (`23:59:59+06:00` vs `00:00:00+06:00`), and exact floor minutes since `BENEFICIARY_ADD`.
-  - Every feature key (49 tests):
-    - Window boundaries: `t - W - 1s` (excluded), `t - W` (included), `t` (included), `t + 1s` (excluded)
-    - `include_current`: verified both `True` (including non-qualifying current event type) and `False`
-    - Empty history result: `0` for `count`/`distinct`/`sum`, `None` for `max`/`latest`/`mins_since`
-    - Event types: every qualifying type + non-qualifying distractors
-    - Filters: `<= 100` (`f.small_card_10m`), `>= 10000` (`f.dev_big_60m`), `success is False`/`True` (strict bool), `first_seen is None` (`f.out_new_sum_90m`), skipping missing amounts (`f.cust_amt_60m`)
-    - Missing key on current event → `None`
-    - Strict type distinctness (`1`, `"1"`, `True` counted as 3 distinct values)
-    - Dhaka midnight crossover on `mins_since` features
+- **Results:** **58 / 58 passed** (0 mismatches against RL §2)
+- Audited every built-in (8) and expanded feature key (49) for window boundaries (`t-W-1s`, `t-W`, `t`, `t+1s`), `include_current`, empty results (`0` vs `None`), qualifying/non-qualifying event types, amount/bool/missing filters, missing keys on current event, strict-type distinctness, and Dhaka (`+06:00`) clock/calendar boundaries.
 
 ---
 
@@ -61,18 +42,34 @@
 
 | File | Module | Expected | Actual |
 |---|---|---|---|
-| `tests/rules/xfail_verify_comma_numbers.py` | `rules/compiler/verify.py` (`_NUM`) | `verify()` accepts comma-grouped Taka amounts such as `"50,000 Taka"` matching AST integer `50000` (and `"100,000 Taka"` → `100000`). | `_NUM = re.compile(r"(?<![\w.])-?\d+")` splits `"50,000"` into `[50, 0]`, reporting `the number 50 in the text is not used in the condition`, `the number 0 in the text is not used in the condition`, and `the value 50000 does not appear in the text`. |
+| `tests/rules/xfail_verify_eq_null.py` | `rules/compiler/verify.py` (`check_leaf`) | `check_leaf` rejects `op in ("eq", "neq")` when `value is None` (missing/null checks must use `op: "is_missing"` per RL §1.4). | Line 80 checks `type(val) in (list, dict)` and omits `val is None`, letting LLM output like `{"fact": "...", "op": "eq", "value": null}` pass verification without retry. |
 
-*Note:* Per split ownership, `rules/compiler/verify.py` was not edited. Both comma-amount cases remain intact in `corpus.json` and are marked `@pytest.mark.xfail(strict=True)` in `test_corpus_offline.py` until Claude updates `_NUM` in `rules/compiler/verify.py`.
+*Resolved:* `tests/rules/xfail_verify_comma_numbers.py` was fixed by Claude in `6a582dd` (`tests/rules/test_verify_numbers.py`) and removed.
 
 ---
 
-## 4. Live Compiler Accuracy Run (Task 3 — Groq)
+## 4. Live Groq Run Results (captured pre-batching on `5ee9d52`)
 
-- **Status:** Pending `GROQ_API_KEY` (not set in environment yet).
-- **Command ready to run once key is set in shell:**
-  ```powershell
-  $env:GROQ_API_KEY = "<key>"
-  .\.venv\Scripts\python -m tests.rules.run_corpus_live
-  ```
-- **Targets:** ≥ 95% exact AST match, p95 latency < 5 s.
+Run paced across `COMPILER_MODELS=openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` (note: `llama-3.3-70b-versatile` returned `404 model_not_found` on this Groq account; all 3 working models have 8,000 TPM / 1,000 RPD free-tier limits).
+
+- **Exact match:** **42 / 53 (79.2%)** (44 / 52 = **84.6%** semantic match excluding 1 rate-limit 429 and 2 `undefined:` phrasing variants)
+- **Latency (non-429 calls, n=37):** **p50 = 0.88 s**, **p95 = 2.75 s**, max = 3.47 s
+- **Latency (all 53 incl. 429 cooldown waits):** p50 = 1.00 s, p95 = 17.82 s, max = 20.48 s
+
+### Failures for Claude's prompt / verifier tuning
+1. **Hallucinated `f.*` names passing `_FEATURE_PATTERN` (4 cases — all marked `verified: true`):**
+   - `#31`: got `f.card_max_45m`, expected `f.cash_max_45m`
+   - `#37`: got `f.failed_logins_25m`, expected `f.failed_25m`
+   - `#39`: got `f.out_count_60m`, expected `f.out_cnt_60m`
+   - `#42`: got `f.senders_60m` & `f.cp_senders_60m`, expected `f.payers_60m` & `f.senders_to_cp_60m`
+2. **Real built-ins/fields downgraded to `undefined:` (3 cases):**
+   - `#07`: got `undefined:amount is at least 200 percent... eq true`, expected `txn.amount_pct_of_monthly_avg gte 200` (note: `undefined:` fact string inadvertently covered number `200` in `verify.py`)
+   - `#18`: got `undefined:beneficiary_added_15m lte 15`, expected `counterparty.mins_since_beneficiary_add lte 15`
+   - `#52`: got `undefined:first_seen eq null` (accepted by `verify.py` — see `xfail_verify_eq_null.py`), expected `event.counterparty.first_seen is_missing null`
+3. **Empty `not_in: []` leaf optimized away (1 case):**
+   - `#46`: dropped `{"fact": "event.merchant.id", "op": "not_in", "value": []}` inside `all`
+4. **Harmless `undefined:` phrasing diffs (2 cases, semantically equivalent):**
+   - `#48`: `undefined:credit_score` vs `undefined:credit score`
+   - `#49`: `undefined:payee's reputation rating` vs `undefined:payee reputation rating`
+5. **Free-tier 429 cooldown (1 case):**
+   - `#50`: `null` (all 3 models cooling down simultaneously)
