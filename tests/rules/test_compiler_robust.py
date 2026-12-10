@@ -43,3 +43,13 @@ def test_rate_limited_stops_retrying(monkeypatch):
     monkeypatch.setattr(comp, "ASK", ask)
     assert asyncio.run(comp.compile_text(TEXT)) is None
     assert len(n) == 1  # no retries that only burn quota
+
+
+def test_event_prefixed_builtin_repaired():
+    pct = {"fact": "event.amount_pct_of_monthly_avg", "op": "gt", "value": 300}
+    assert comp._simplify(pct)["fact"] == "txn.amount_pct_of_monthly_avg"
+    assert comp._simplify({"fact": "event.counterparty.is_new", "op": "eq", "value": True})["fact"] == "counterparty.is_new"
+    assert comp._simplify({"fact": "event.f.out_count_10m", "op": "gte", "value": 1})["fact"] == "f.out_count_10m"
+    # real event fields are never touched
+    for real in ("event.amount", "event.memo", "event.customer.avg_monthly_out", "event.counterparty.first_seen"):
+        assert comp._simplify({"fact": real, "op": "eq", "value": 1})["fact"] == real
