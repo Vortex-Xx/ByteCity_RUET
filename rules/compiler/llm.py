@@ -131,17 +131,19 @@ def _out_budget(system: str, user: str, want: int) -> int:
     return max(200, min(want, TPM_LIMIT - prompt_tokens))
 
 
-async def _rotate(system: str, user: str, want_tokens: int) -> str:
-    """One call, trying models round-robin; rate-limited ones cool down (retry-after)."""
+async def _rotate(system: str, user: str, want_tokens: int, model: str | None = None) -> str:
+    """One call, trying models round-robin; rate-limited ones cool down (retry-after).
+    `model` pins one model (dual-model agreement in __init__.py): no rotation then."""
     global _RR
     max_tokens = _out_budget(system, user, want_tokens)
     deadline = time.monotonic() + MAX_WAIT_S
     last_exc: BaseException | None = None
     while True:
         now = time.monotonic()
-        ms = models()
-        _RR = (_RR + 1) % len(ms)
-        ready = [m for m in ms[_RR:] + ms[:_RR] if _COOLDOWN.get(m, 0.0) <= now]
+        ms = [model] if model else models()
+        _RR = (_RR + 1) % len(ms) if not model else _RR
+        order = ms if model else ms[_RR:] + ms[:_RR]
+        ready = [m for m in order if _COOLDOWN.get(m, 0.0) <= now]
         for m in ready:
             try:
                 return await _call(m, system, user, max_tokens)
@@ -156,13 +158,13 @@ async def _rotate(system: str, user: str, want_tokens: int) -> str:
                     log.error("model %s unusable (%s); skipping it", m, exc)
                 else:
                     raise
-        soonest = min((_COOLDOWN.get(m, 0.0) for m in models()), default=0.0)
+        soonest = min((_COOLDOWN.get(m, 0.0) for m in ms), default=0.0)
         if soonest > deadline:
             raise RuntimeError(f"all compiler models rate-limited or unusable: {last_exc}")
         await asyncio.sleep(max(0.05, soonest - time.monotonic()))
 
 
-async def _ask_one(text: str, feedback: list[str] | None) -> str:
+async def _ask_one(text: str, feedback: list[str] | None, model: str | None = None) -> str:
     # first attempt: only the relevant features; a retry (feedback) gets the full table
     system = system_prompt(None if feedback else text)
     user = f"TEXT: {text}\nReply with the JSON object only.\nJSON:"
@@ -172,27 +174,26 @@ async def _ask_one(text: str, feedback: list[str] | None) -> str:
             + "\n- ".join(feedback)
             + "\nFix them and reply with the corrected JSON object only.\nJSON:"
         )
-    return await _rotate(system, user, OUT_TOKENS_ONE)
+    return await _rotate(system, user, OUT_TOKENS_ONE, model)
 
 
 # ---- batching: first attempts that arrive together share one call (one system prompt) ----
-_PENDING: list[tuple[str, asyncio.Future]] = []
+_PENDING: dict[str | None, list[tuple[str, asyncio.Future]]] = {}  # pinned model -> waiting
 
 
-def _flush() -> None:
-    batch = _PENDING[:]
-    _PENDING.clear()
+def _flush(model: str | None) -> None:
+    batch = _PENDING.pop(model, [])
     if batch:
-        asyncio.ensure_future(_run_batch(batch))
+        asyncio.ensure_future(_run_batch(batch, model))
 
 
-async def _run_batch(batch: list[tuple[str, asyncio.Future]]) -> None:
+async def _run_batch(batch: list[tuple[str, asyncio.Future]], model: str | None) -> None:
     texts = [t for t, _ in batch]
     try:
         if len(batch) == 1:
-            replies = [await _ask_one(texts[0], None)]
+            replies = [await _ask_one(texts[0], None, model)]
         else:
-            replies = await _ask_many(texts)
+            replies = await _ask_many(texts, model)
     except Exception as exc:
         for _, fut in batch:
             if not fut.done():
@@ -206,7 +207,7 @@ async def _run_batch(batch: list[tuple[str, asyncio.Future]]) -> None:
                 fut.set_result(reply)
 
 
-async def _ask_many(texts: list[str]) -> list:
+async def _ask_many(texts: list[str], model: str | None = None) -> list:
     """Several texts in one call. A text the batch reply lacks gets its own call."""
     system = system_prompt("\n".join(texts))
     user = (
@@ -215,7 +216,7 @@ async def _ask_many(texts: list[str]) -> list:
         + '\n\nReply with one JSON object only: {"rules": [ ... ]} with one object per TEXT, in order, '
         'each {"id": <TEXT number>, "when": ..., "decision": ..., "reason": ..., "freeze": ..., "stop": ...}.\nJSON:'
     )
-    raw = await _rotate(system, user, OUT_TOKENS_ONE + OUT_TOKENS_EACH * len(texts))
+    raw = await _rotate(system, user, OUT_TOKENS_ONE + OUT_TOKENS_EACH * len(texts), model)
     got: dict[int, dict] = {}
     try:
         items = parse_json_object(raw).get("rules")
@@ -233,22 +234,23 @@ async def _ask_many(texts: list[str]) -> list:
             out.append(json.dumps(got[i]))
         else:
             try:
-                out.append(await _ask_one(t, None))
+                out.append(await _ask_one(t, None, model))
             except Exception as exc:  # noqa: BLE001 - delivered to that text's caller
                 out.append(exc)
     return out
 
 
-async def ask(text: str, feedback: list[str] | None = None) -> str:
-    """One compilation (first attempts are batched with others arriving within
-    BATCH_WINDOW_S). Returns the raw reply text for this one rule."""
+async def ask(text: str, feedback: list[str] | None = None, model: str | None = None) -> str:
+    """One compilation (first attempts are batched with others for the same `model` arriving
+    within BATCH_WINDOW_S). `model` pins one model (no rotation). Returns the raw reply text."""
     if feedback or BATCH_MAX <= 1:
-        return await _ask_one(text, feedback)
+        return await _ask_one(text, feedback, model)
     loop = asyncio.get_running_loop()
     fut: asyncio.Future = loop.create_future()
-    _PENDING.append((text, fut))
-    if len(_PENDING) >= BATCH_MAX:
-        _flush()
-    elif len(_PENDING) == 1:
-        loop.call_later(BATCH_WINDOW_S, _flush)
+    waiting = _PENDING.setdefault(model, [])
+    waiting.append((text, fut))
+    if len(waiting) >= BATCH_MAX:
+        _flush(model)
+    elif len(waiting) == 1:
+        loop.call_later(BATCH_WINDOW_S, _flush, model)
     return await fut

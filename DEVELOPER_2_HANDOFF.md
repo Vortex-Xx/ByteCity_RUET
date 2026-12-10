@@ -1,6 +1,6 @@
 # DEVELOPER_2_HANDOFF.md — Rules (Dev 2)
 
-Status: P0-7, P0-8, P0-9, P0-10 and P1-1 are built and unit-tested offline (75 tests pass).
+Status: P0-7, P0-8, P0-9, P0-10, P1-1, P1-3 and P2-1 are built and unit-tested offline. The full suite has 162 tests (runtime + rules), all passing, and is merged with Dev 1's runtime.
 **Not yet verified:** the live LLM compiler against the real API. Run `tests/rules/run_corpus_live.py` with a key (see below).
 
 ## Modules implemented
@@ -15,26 +15,24 @@ Status: P0-7, P0-8, P0-9, P0-10 and P1-1 are built and unit-tested offline (75 t
 ## Files created
 `rules/__init__.py`, `rules/keywords.py`, `rules/features.py`, `rules/builtins.py`, `rules/evaluator.py`,
 `rules/compiler/{__init__,llm,verify,outcome,cache}.py`, `rules/compiler/prompt.md`, `rules/compiler/rule_language.txt` (RL §1.3–§2, extracted from the PDF),
-`tests/rules/{test_evaluator,test_features,test_compiler_night0,test_corpus_offline}.py`, `tests/rules/run_corpus_live.py`, `tests/rules/corpus/corpus.json` (15 hand-checked cases), `fixtures/Night_Watch_Night_0.json`, `conftest.py`.
+`tests/rules/{test_evaluator,test_features,test_compiler_night0,test_compiler_budget,test_compiler_agreement,test_corpus_offline}.py`, `tests/rules/run_corpus_live.py`, `tests/rules/corpus/corpus.json` (15 hand-checked cases).
 
 ## Files modified / shared
-- `contracts.py` in this folder is a **placeholder copy** of BLUEPRINT §10.2. **Use Dev 1's version; do not commit mine over it.**
-- `requirements.dev2.txt` lists what Dev 2 needs. The shared `requirements.txt` now has `groq` (the `anthropic` line was removed with the Groq switch).
+- `contracts.py` and `app/` are Dev 1's and were not changed by Dev 2. The shared `requirements.txt` has `groq` (the `anthropic` line was removed with the Groq switch).
+- Ownership with Antigravity: Claude edits `rules/**` and the compiler, evaluator and feature tests. Antigravity edits `tests/rules/corpus/**`, `test_corpus_offline.py`, `test_features_audit.py` and `xfail_*.py`. See `docs/prompts/`.
 
 ## API exposed (to Dev 1)
 ```python
 from rules import compile_ruleset, evaluate, prefetch
 rs = await compile_ruleset(raw_ruleset)   # CompiledRuleset; raises CompilationError only if EVERY enabled rule failed
 res = evaluate(rs, event, RuleCtx(history, balance_before, confirmed_fraud_payees))
-prefetch(raw_ruleset)                     # fire-and-forget; call when a SESSION_START / RULES_UPDATE ARRIVES, even if buffered
+prefetch(raw_ruleset)                     # optional: the runtime already compiles on arrival (app/sequencer.py)
 ```
 
 ## Required actions from Developer 1
-1. Call `rules.prefetch(event["rules"])` (or `event["config"]["rules"]`) as soon as the event **arrives**, before sequencing (BLUEPRINT D4).
-2. `RuleCtx.history` must **exclude** the current event and include every processed valid event of every type (LOGIN, SIM_SWAP, RULES_UPDATE…).
-3. `evaluate` returns `freeze=True` if any matched DECLINE rule freezes. The pipeline must still check that the **final** decision is DECLINE (PS §10.2 step 6).
-4. If you add `_t` (epoch seconds) to events, it is used. Otherwise `ts` is parsed. `event._*` keys are never treated as event fields.
-5. Run `uvicorn` with one worker. The compile cache and in-flight de-duplication live in process memory.
+1. **Set `GROQ_API_KEY` in production.** Without it every uncached ruleset fails to compile, and SESSION_START / RULES_UPDATE get a 422.
+2. Keep `app.sequencer.COMPILE_DEADLINE_S` (6.5) above `COMPILE_BUDGET_S` (now 5.8). If the runtime times out first, it throws away a partly compiled ruleset. `tests/rules/test_compiler_budget.py` checks this.
+3. Already done by the runtime: compiling on arrival, `RuleCtx.history` without the current event, `_t` on events, a single worker, and checking that the final decision is DECLINE before applying a freeze.
 
 ## Database interactions
 None. The rules package only reads `RuleCtx`. The optional disk cache is a JSON file at `COMPILER_CACHE_PATH`.
@@ -43,18 +41,22 @@ None. The rules package only reads `RuleCtx`. The optional disk cache is a JSON 
 | Var | Default | Meaning |
 |---|---|---|
 | `GROQ_API_KEY` | — | Required for compiling uncached texts |
-| `COMPILER_MODELS` | `openai/gpt-oss-120b,llama-3.3-70b-versatile,openai/gpt-oss-20b` | Tried in order; a model that answers 429 cools down and the next is used. `COMPILER_MODEL` (one model) still works. |
-| `COMPILER_PROMPT` | `compact` | `compact` = keyword table generated from `keywords.py` (~4K tokens); `full` = whole Rule Language text (~9K tokens) |
+| `COMPILER_MODELS` | `openai/gpt-oss-120b,openai/gpt-oss-20b,qwen/qwen3.8-27b` | Tried in order; a model that answers 429 cools down and the next is used. `COMPILER_MODEL` (one model) still works. |
+| `COMPILER_PROMPT` | `compact` | `compact` = keyword table generated from `keywords.py`, only the relevant features on a first attempt (~2-3.5K tokens); `full` = whole Rule Language text (~9K tokens) |
+| `COMPILER_BATCH_MAX` | `8` | Most rule texts per call; `1` turns batching off |
+| `COMPILER_TPM_LIMIT` | `7000` | Prompt plus `max_tokens` is kept under this |
 | `COMPILER_MAX_WAIT_S` | `4` | Longest wait for a rate-limited model inside one call |
-| `COMPILE_BUDGET_S` | `6.5` | Wall-clock budget per ruleset (the request limit is 8 s) |
+| `COMPILE_BUDGET_S` | `5.8` | Wall-clock budget per ruleset. It must stay below the runtime's 6.5 s compile deadline |
 | `COMPILER_MAX_ATTEMPTS` | `3` | LLM attempts per rule text |
 | `COMPILER_CALL_TIMEOUT_S` | `5.5` | Timeout per API call |
+| `COMPILER_MODEL_B` | unset | When set, enables dual-model agreement: both models compile each text in parallel |
+| `COMPILER_MODEL_TIEBREAK` | the primary model | Model for the tie-break call when A and B disagree |
 | `COMPILER_CACHE_PATH` | unset | For example `/data/compiled.json`, so a restart keeps compiled rules |
 
 ## Setup and execution
 ```bash
-pip install -r requirements.dev2.txt
-python -m pytest -q tests/rules                           # offline, about 0.2 s
+pip install -r requirements-dev.txt
+python -m pytest -q                                       # everything, offline, about 4 s
 GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and latency
 ```
 
@@ -68,24 +70,29 @@ GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and 
 - Compiler: the verifier catches a perturbed amount (50000→5000) and a wrong window (10→15); retry with feedback, then a cache hit; partial failure gives a rule that never matches; total failure raises `CompilationError`.
 - Corpus (15 texts): the regex outcome matches all 15; the verifier accepts all the expected ASTs.
 
-**Result: 75 passed.**
+- Budget: a slow rule misses the budget and never matches, while the rest of the ruleset still compiles. The late result is cached, so the next ruleset gets a hit. The compiler budget sits at least 0.5 s below the runtime deadline.
+- Agreement: the two models agree; they disagree and the tie-break sides with B, or with A; only B verifies; neither verifies (the best unverified answer is kept); agreement results are cached separately from single-model results.
+
+**Result: 162 passed (full suite, after merging `main`).**
 
 ## Known limitations / outstanding
-- Live LLM accuracy and latency are **not yet measured**. This is the first thing to run once a key is available.
+- Live LLM accuracy and latency were measured on 10 Dec with Groq (see the Groq section below). Agreement mode has not been measured live.
 - A1/A2 (aggregation across several matching rules) are still guesses behind the contract flags. Waiting on the organizers.
 - If the regex finds no single decision, reason or stop, the LLM's value is used. If the LLM also gives nothing usable, the rule fails and never matches.
-- Dual-model agreement (P2-1) is not built.
+- Dual-model agreement is off by default. Turning it on roughly doubles API calls per new text (watch the Groq free-tier limits) and can add one serial tie-break call. Check its latency with the live corpus before enabling it in production.
 
 ## Groq switch (made by Dev 1 on the coordinator's request, 10 Dec)
-The team chose Groq's free tier over the paid Claude API. Dev 1 made these changes with approval. `__init__.py` is unchanged.
+The team chose Groq's free tier over the paid Claude API. Dev 1 made these changes with approval. `__init__.py` is unchanged by Dev 1.
 - **Limits measured with the team key on 10 Dec:** each model allows 8K tokens/min (qwen 7K input tokens/min) and 1,000 requests/day. Groq counts `max_tokens` against the per-minute limit. The text models available are `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`; the llama models are not available to this key.
 - `rules/compiler/llm.py`:
   - Uses `AsyncGroq` (JSON mode, temperature 0; `reasoning_effort` low or none so no reasoning appears in the reply).
   - **Batching:** first attempts arriving within 20 ms share one call, up to `COMPILER_BATCH_MAX`=8 texts, so the system prompt is paid once per ruleset rather than once per rule. If a text is missing from the batch reply, it gets a call of its own. Retries with feedback go one by one.
   - **Model rotation:** calls go round-robin over the models. A model that answers 429 cools down for its `retry-after`. A model that is unknown is skipped for 10 minutes.
   - `max_tokens` is capped so that prompt plus output stays within 7K tokens per minute.
+  - `ask(..., model=...)` (Dev 2's agreement mode) pins one model: no rotation, and batches are grouped per pinned model.
 - `rules/compiler/compact_table.py` (new): the keyword table is generated from `keywords.FEATURES`, so it always matches the evaluator. The first attempt offers only the features whose event types the text mentions (6.6K–12.4K characters instead of 34K). A retry offers the full table. `COMPILER_PROMPT=full` restores `rule_language.txt`.
 - `tests/rules/test_llm_groq.py` (new): runs through the real `groq` SDK with a fake transport.
+- `tests/rules/test_compiler_agreement.py::test_groq_ask_pins_model_without_rotation`: only its setup changed (`_call` now takes `max_tokens`, `_SYSTEM` is gone, and the round-robin start is reset). The assertions are unchanged.
 - **Live results on 10 Dec:**
   - The corpus run, with all 15 texts in parallel, got 14/15 exact in 3.1 s using 2 calls. Before batching, the same run got 4/15 because every model was rate-limited.
   - Night 0 replayed in-process with real Groq matched 7/7, and each ruleset compiled in about 1.2 s.

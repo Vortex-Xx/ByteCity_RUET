@@ -22,7 +22,7 @@ def _install(handler, monkeypatch, models="m-a,m-b"):
     monkeypatch.setattr(llm, "_CLIENT", client)
     monkeypatch.setattr(llm, "_COOLDOWN", {})
     monkeypatch.setattr(llm, "_RR", -1)  # the next call starts at the first model
-    monkeypatch.setattr(llm, "_PENDING", [])
+    monkeypatch.setattr(llm, "_PENDING", {})
 
 
 def _ok(model, content):
@@ -195,3 +195,17 @@ def test_compact_table_covers_every_keyword_and_is_small():
     prompt = llm.system_prompt()
     assert "{{RULE_LANGUAGE}}" not in prompt
     assert len(prompt) < 16000  # about 4K tokens; the full text is about 34K characters
+
+
+def test_pinned_model_is_used_alone(monkeypatch):
+    calls = []
+
+    def handler(req):
+        m = json.loads(req.content)["model"]
+        calls.append(m)
+        return _ok(m, json.dumps(REPLY))
+
+    _install(handler, monkeypatch, models="m-a,m-b")
+    asyncio.run(llm.ask("t", model="m-b"))
+    asyncio.run(llm.ask("t", ["fix"], model="m-b"))
+    assert calls == ["m-b", "m-b"]
