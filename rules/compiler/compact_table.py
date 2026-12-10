@@ -7,6 +7,8 @@ Generated from rules/keywords.py, so it can never disagree with what the evaluat
 """
 from __future__ import annotations
 
+import re
+
 from .. import keywords as K
 
 _TYPE_NAMES = {
@@ -81,9 +83,38 @@ _EVENT_NOTES = {
 }
 
 
-def table() -> str:
-    events = "\n".join(f"{k}: {_EVENT_NOTES[k]}" if k in _EVENT_NOTES else k for k in K.EVENT_FIELDS)
-    feats = "\n".join(_line(f) for f in K.FEATURES.values())
+# Words that show a rule text is about an event type. A feature is offered to the model only
+# if the text mentions one of its event types (fewer tokens per call on Groq's 8K tokens/min
+# free tier). The compiler's retry sends the full table, so a wrong guess here costs one
+# retry, not a wrong rule.
+_TOPICS = {
+    "LOGIN": r"log ?in|login",
+    "SIM_SWAP": r"\bsim\b",
+    "DEVICE_CHANGE": r"device",
+    "PASSWORD_RESET": r"password|reset",
+    "CARD_TXN": r"card",
+    "MFS_CASHOUT": r"cash-? ?out|\bmfs\b|agent",
+    "BILL_PAY": r"\bbill",
+    "TRANSFER": r"transfer|payee|sender|sent|send|memo|paid",
+}
+
+
+def relevant_types(text: str) -> set[str]:
+    low = text.lower()
+    found = {t for t, rx in _TOPICS.items() if re.search(rx, low)}
+    if "outgoing" in low:
+        found |= set(K.OUT_TYPES)
+    return found
+
+
+def table(text: str | None = None) -> str:
+    """The keyword table; with `text`, only the features whose event types the text mentions."""
+    feats_all = list(K.FEATURES.values())
+    if text is not None:
+        topics = relevant_types(text)
+        feats_all = [f for f in feats_all if f.types & topics]
+    events ="\n".join(f"{k}: {_EVENT_NOTES[k]}" if k in _EVENT_NOTES else k for k in K.EVENT_FIELDS)
+    feats = "\n".join(_line(f) for f in feats_all) or "(none relevant to this text)"
     return (
         "Facts are missing when absent, null, or not applicable to the event; anything not in this table is missing.\n"
         "Windows include both ends [t-W, t]. 'Earlier' = already processed tonight.\n\n"

@@ -13,6 +13,9 @@ import pathlib
 import sys
 import time
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 import rules.compiler as comp  # noqa: E402

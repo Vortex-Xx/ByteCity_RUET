@@ -77,8 +77,16 @@ GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and 
 - Dual-model agreement (P2-1) is not built.
 
 ## Groq switch (made by Dev 1 on the coordinator's request, 10 Dec)
-The team chose Groq's free tier over the paid Claude API. Changed by Dev 1, with approval:
-- `rules/compiler/llm.py`: `AsyncGroq` chat completions (`temperature=0`, JSON mode; `reasoning_effort="low"` and no reasoning in the reply for gpt-oss models; plain retry if a model rejects those options). Model rotation on 429 using `retry-after`, and models that answer 400/404 about the model are skipped for 10 minutes. `ask()` keeps the same signature, so `__init__.py` is unchanged.
-- `rules/compiler/compact_table.py` (new): the keyword table generated from `keywords.FEATURES` plus the built-ins and event fields. It is the default prompt body, at ~14K characters instead of ~34K.
-- `tests/rules/test_llm_groq.py` (new): runs through the real `groq` SDK with a fake HTTP transport, checking the request shape, rotation on 429, every model rate-limited, an unknown model, rejected options, and that the compact table covers every keyword.
-- **Not verified live:** accuracy and latency with Groq models. Run `GROQ_API_KEY=... python -m tests.rules.run_corpus_live` first, and compare `COMPILER_PROMPT=compact` with `full`.
+The team chose Groq's free tier over the paid Claude API. Dev 1 made these changes with approval. `__init__.py` is unchanged.
+- **Limits measured with the team key on 10 Dec:** each model allows 8K tokens/min (qwen 7K input tokens/min) and 1,000 requests/day. Groq counts `max_tokens` against the per-minute limit. The text models available are `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`; the llama models are not available to this key.
+- `rules/compiler/llm.py`:
+  - Uses `AsyncGroq` (JSON mode, temperature 0; `reasoning_effort` low or none so no reasoning appears in the reply).
+  - **Batching:** first attempts arriving within 20 ms share one call, up to `COMPILER_BATCH_MAX`=8 texts, so the system prompt is paid once per ruleset rather than once per rule. If a text is missing from the batch reply, it gets a call of its own. Retries with feedback go one by one.
+  - **Model rotation:** calls go round-robin over the models. A model that answers 429 cools down for its `retry-after`. A model that is unknown is skipped for 10 minutes.
+  - `max_tokens` is capped so that prompt plus output stays within 7K tokens per minute.
+- `rules/compiler/compact_table.py` (new): the keyword table is generated from `keywords.FEATURES`, so it always matches the evaluator. The first attempt offers only the features whose event types the text mentions (6.6K–12.4K characters instead of 34K). A retry offers the full table. `COMPILER_PROMPT=full` restores `rule_language.txt`.
+- `tests/rules/test_llm_groq.py` (new): runs through the real `groq` SDK with a fake transport.
+- **Live results on 10 Dec:**
+  - The corpus run, with all 15 texts in parallel, got 14/15 exact in 3.1 s using 2 calls. Before batching, the same run got 4/15 because every model was rate-limited.
+  - Night 0 replayed in-process with real Groq matched 7/7, and each ruleset compiled in about 1.2 s.
+- **Corpus bug for Dev 2:** the case "failed to log in 1 or more times in the 15 minutes" expects `f.failed_logins_15m`. The Rule Language says N is 20, 30, 45 or 60 only, and your `test_features.py` agrees. Groq answered `undefined:failed_logins_15m`, which is correct by the spec and behaves the same (missing, never matches). Please change that case to `when_any_undefined`.

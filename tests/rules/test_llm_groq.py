@@ -21,7 +21,8 @@ def _install(handler, monkeypatch, models="m-a,m-b"):
                             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(llm, "_CLIENT", client)
     monkeypatch.setattr(llm, "_COOLDOWN", {})
-    monkeypatch.setattr(llm, "_SYSTEM", None)
+    monkeypatch.setattr(llm, "_RR", -1)  # the next call starts at the first model
+    monkeypatch.setattr(llm, "_PENDING", [])
 
 
 def _ok(model, content):
@@ -41,7 +42,7 @@ def test_request_shape_and_reply(monkeypatch):
         return _ok(body["model"], json.dumps(REPLY))
 
     _install(handler, monkeypatch, models="openai/gpt-oss-120b")
-    out = asyncio.run(llm.ask("hold it if the amount is 5 or more ..."))
+    out = asyncio.run(llm.ask("hold it if the SIM was swapped 5 minutes ago or less ..."))
     assert llm.parse_json_object(out) == REPLY
     b = seen[0]
     assert b["model"] == "openai/gpt-oss-120b" and b["temperature"] == 0
@@ -101,6 +102,90 @@ def test_optional_params_rejected_falls_back_to_plain(monkeypatch):
     _install(handler, monkeypatch, models="m-a")
     asyncio.run(llm.ask("t"))
     assert "response_format" in bodies[0] and "response_format" not in bodies[1]
+
+
+def test_relevant_features_only_then_full_table_on_retry(monkeypatch):
+    systems = []
+
+    def handler(req):
+        b = json.loads(req.content)
+        systems.append(b["messages"][0]["content"])
+        return _ok(b["model"], json.dumps(REPLY))
+
+    _install(handler, monkeypatch, models="m-a")
+    text = "If the customer has failed to log in 2 or more times in the 45 minutes before this event, hold it"
+    asyncio.run(llm.ask(text))
+    asyncio.run(llm.ask(text, feedback=["unknown keyword"]))
+    first, retry = systems
+    assert "f.failed_logins_45m:" in first and "f.card_max_30m:" not in first
+    assert "f.card_max_30m:" in retry  # the retry offers every feature
+    assert len(first) < len(retry)
+
+
+def _batch_reply(model, n, skip=()):
+    rules = [{"id": i + 1, **REPLY, "when": {"fact": "event.amount", "op": "gte", "value": i + 1}}
+             for i in range(n) if i + 1 not in skip]
+    return _ok(model, json.dumps({"rules": rules[::-1]}))  # out of order: mapped back by id
+
+
+def test_rules_arriving_together_share_one_call(monkeypatch):
+    bodies = []
+
+    def handler(req):
+        b = json.loads(req.content)
+        bodies.append(b)
+        return _batch_reply(b["model"], 3)
+
+    _install(handler, monkeypatch)
+
+    async def three():
+        return await asyncio.gather(*(llm.ask(f"hold it if the amount is {i + 1} or more") for i in range(3)))
+    outs = [llm.parse_json_object(o) for o in asyncio.run(three())]
+    assert len(bodies) == 1 and "TEXT 3:" in bodies[0]["messages"][1]["content"]
+    assert [o["when"]["value"] for o in outs] == [1, 2, 3] and all("id" not in o for o in outs)
+    assert bodies[0]["max_tokens"] > 450  # room for three replies
+
+
+def test_batch_reply_missing_a_text_falls_back_to_own_call(monkeypatch):
+    bodies = []
+
+    def handler(req):
+        b = json.loads(req.content)
+        bodies.append(b)
+        if "TEXT 1:" in b["messages"][1]["content"]:
+            return _batch_reply(b["model"], 2, skip={2})
+        return _ok(b["model"], json.dumps(REPLY))
+
+    _install(handler, monkeypatch)
+
+    async def two():
+        return await asyncio.gather(llm.ask("rule one"), llm.ask("rule two"))
+    first, second = (llm.parse_json_object(o) for o in asyncio.run(two()))
+    assert first["when"]["value"] == 1 and second == REPLY and len(bodies) == 2
+
+
+def test_batch_all_rate_limited_fails_every_caller(monkeypatch):
+    def handler(req):
+        return httpx.Response(429, headers={"retry-after": "60"}, json={"error": {"message": "rl"}})
+
+    _install(handler, monkeypatch)
+
+    async def two():
+        return await asyncio.gather(llm.ask("a"), llm.ask("b"), return_exceptions=True)
+    assert all(isinstance(r, RuntimeError) for r in asyncio.run(two()))
+
+
+def test_output_budget_fits_tokens_per_minute():
+    assert llm._out_budget("x" * 3000, "y", 10000) <= llm.TPM_LIMIT - 1000
+    assert llm._out_budget("x" * 30, "y", 450) == 450
+
+
+def test_topics_detected():
+    from rules.compiler.compact_table import relevant_types
+    t = relevant_types("the account already made 1 outgoing payment (a transfer, MFS cash-out, "
+                       "card payment or bill payment)")
+    assert {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"} <= t
+    assert relevant_types("the customer's SIM was swapped") == {"SIM_SWAP"}
 
 
 def test_compact_table_covers_every_keyword_and_is_small():
