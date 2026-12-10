@@ -18,8 +18,8 @@ Event = dict[str, Any]  # validated raw JSON event (plus "_t": epoch seconds, se
 Decision = Literal["APPROVE", "HOLD", "DECLINE"]
 MONEY_IN = {"SALARY_CREDIT", "REMITTANCE_IN"}
 MONEY_OUT = {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}
-DECISION_POLICY = "severity"  # or "first_match"  (BLUEPRINT A1)
-REASON_POLICY = "all_matched_dedup"  # or "deciding_only" (BLUEPRINT A2)
+DECISION_POLICY = "severity"  # organizers, 10 Dec: DECLINE > HOLD > APPROVE among matched rules
+REASON_POLICY = "deciding_only"  # organizers, 10 Dec: reasons only from matched rules with the winning decision
 
 
 @dataclass

@@ -79,7 +79,7 @@ def test_order_stop_severity_reasons():
     r = evaluate(rs, EV, CTX)
     assert r.matched_rules == ["A", "B", "C"]  # tie broken by id, stop after C
     assert r.decision == "DECLINE"
-    assert r.reason_codes == ["MULE_ACTIVITY", "CARD_TESTING"]
+    assert r.reason_codes == ["CARD_TESTING"]  # organizers 10 Dec: reasons of the winning decision only
     assert r.freeze is True
 
 

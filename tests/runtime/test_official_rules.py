@@ -42,3 +42,20 @@ def test_night0_matches_with_the_llm_switched_off(real_rules_no_llm):
 
 def test_seed_is_idempotent(real_rules_no_llm):
     assert official_rules.seed() == 0  # already there: nothing overwritten
+
+
+def test_organizer_clarifications_10_dec():
+    """Strictest decision wins; reasons only from rules with that decision; NONE dropped when others exist."""
+    from contracts import CompiledRule, CompiledRuleset, RuleCtx
+
+    def r(i, p, d, reason):
+        return CompiledRule(i, p, True, {"all": []}, d, reason, False, False, frozenset())
+
+    ctx = RuleCtx([], 0, frozenset())
+    ev = {"type": "TRANSFER", "amount": 1, "_t": 0}
+    res = evaluate(CompiledRuleset("v", "APPROVE", "NONE", [
+        r("A", 10, "HOLD", "MULE_ACTIVITY"), r("B", 20, "HOLD", "NONE"),
+        r("C", 30, "APPROVE", "CARD_TESTING"), r("D", 40, "HOLD", "ACCOUNT_TAKEOVER")]), ev, ctx)
+    assert res.decision == "HOLD"
+    assert res.reason_codes == ["MULE_ACTIVITY", "ACCOUNT_TAKEOVER"]
+    assert res.matched_rules == ["A", "B", "C", "D"]

@@ -514,7 +514,7 @@ def test_audit_severity_reason_dedup_and_freeze():
     )
     res = evaluate(rs, BASE_EV, CTX)
     assert res.decision == "DECLINE"
-    assert res.reason_codes == ["MULE_ACTIVITY", "CARD_TESTING", "ACCOUNT_TAKEOVER"]
+    assert res.reason_codes == ["CARD_TESTING"]  # organizers 10 Dec: reasons of the winning decision only
     assert res.freeze is False  # only matched DECLINE rule had freeze=False
 
     # If all matched rules have reason NONE -> ["NONE"]
