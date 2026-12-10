@@ -38,7 +38,15 @@
 
 ---
 
-## 3. Bugs Reported (xfail)
+## 3. RL §1.4 Evaluator Audit
+
+- **File:** `tests/rules/test_evaluator_audit.py`
+- **Results:** **141 / 141 passed** (0 mismatches against RL §1.2–§1.5)
+- Audited every operator × accepted & wrong value types (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains_any`, `is_missing`, unknown op), strict JSON typing (`True` vs `1`, `False` vs `0`, `"7000"` vs `7000`), missing fact under every operator + `is_missing` on absent/null/present/internal/array-index paths, `contains_any` case-insensitivity and Bangla/Latin Unicode NFC (`U+09DC` & `U+09CB`), empty `all`/`any`, `not` over missing facts, deep nesting & depth guard, >32-bit integers, `facts` key order & content (union over all enabled rules including post-stop & unmatched, excluding `event.*`, disabled, and unknown keys), priority ties broken by codepoint `id`, `stop`, `DECISION_POLICY`, `REASON_POLICY`, and `freeze` gating.
+
+---
+
+## 4. Bugs Reported (xfail)
 
 | File | Module | Expected | Actual |
 |---|---|---|---|
@@ -48,7 +56,7 @@
 
 ---
 
-## 4. Live Groq Run Results (captured pre-batching on `5ee9d52`)
+## 5. Live Groq Run Results (captured pre-batching on `5ee9d52`)
 
 Run paced across `COMPILER_MODELS=openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` (note: `llama-3.3-70b-versatile` returned `404 model_not_found` on this Groq account; all 3 working models have 8,000 TPM / 1,000 RPD free-tier limits).
 
