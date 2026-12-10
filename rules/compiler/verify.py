@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..keywords import OPERATORS, is_int, is_known_key
+from ..keywords import BUILTIN_KEYS, FEATURES, OPERATORS, is_int, is_known_key
 from .outcome import QUOTED
 
 # "50,000" is one number (comma thousands groups); "1, 2" stays two numbers.
@@ -62,6 +62,31 @@ def _ints(x: Any) -> list[int]:
     return []
 
 
+# A SOFT problem asks the model to double-check once; if it gives the same answer again,
+# the answer is accepted (the rule language allows unknown names: RL 1.6 item 5).
+SOFT = "CHECK: "
+_WINDOW = re.compile(r"_(\d+)m(?:_inc)?$")
+
+
+def _soft_feature(fact: str) -> str:
+    m = _WINDOW.search(fact)
+    same = sorted(f for f in FEATURES if m and _WINDOW.search(f) and _WINDOW.search(f).group(1) == m.group(1))
+    return (
+        f"{SOFT}'{fact}' is not in the keyword table. Table features with the same window: "
+        f"{', '.join(same) or 'none'}. If one of them means exactly the phrase in the text, use it; "
+        f"if none does, keep '{fact}' and give the same answer again."
+    )
+
+
+def _soft_undefined(fact: str) -> str:
+    return (
+        f"{SOFT}you used '{fact}'. Check the keyword table again: built-ins are "
+        f"{', '.join(sorted(BUILTIN_KEYS))}; event fields include event.counterparty.first_seen "
+        "('first seen' / 'never seen before' -> is_missing). If a keyword means exactly this phrase, "
+        "use it; otherwise give the same answer again."
+    )
+
+
 def check_leaf(leaf: dict) -> list[str]:
     p: list[str] = []
     fact, op, val = leaf.get("fact"), leaf.get("op"), leaf.get("value")
@@ -71,18 +96,30 @@ def check_leaf(leaf: dict) -> list[str]:
         p.append(f"unknown operator {op!r} on {fact}")
     if not (is_known_key(fact) or fact.startswith("undefined:") or _FEATURE_PATTERN.match(fact)):
         p.append(f"'{fact}' is not a keyword of the table; use the exact keyword or 'undefined:<phrase>'")
+    elif fact.startswith("f.") and fact not in FEATURES:
+        p.append(_soft_feature(fact))
+    elif fact.startswith("undefined:"):
+        p.append(_soft_undefined(fact))
     if op in ("gt", "gte", "lt", "lte") and not is_int(val):
         p.append(f"{op} on {fact} needs an integer value, got {val!r}")
     if op in ("in", "not_in", "contains_any") and type(val) is not list:
         p.append(f"{op} on {fact} needs an array value, got {val!r}")
     if op == "contains_any" and type(val) is list and any(type(v) is not str for v in val):
         p.append(f"contains_any on {fact} needs strings only")
-    if op in ("eq", "neq") and type(val) in (list, dict):
+    if op in ("eq", "neq") and val is None:
+        p.append(f"{op} on {fact} cannot compare with null; for missing or null use op 'is_missing' with value null")
+    elif op in ("eq", "neq") and type(val) in (list, dict):
         p.append(f"{op} on {fact} needs a string, number or boolean value, got {val!r}")
     return p
 
 
-def verify(text: str, when: Any) -> list[str]:
+def verify(text: str, when: Any, soft: bool = False) -> list[str]:
+    """Problems (empty = accepted). With soft=True, also the SOFT double-check requests."""
+    out = _verify(text, when)
+    return out if soft else [p for p in out if not p.startswith(SOFT)]
+
+
+def _verify(text: str, when: Any) -> list[str]:
     problems: list[str] = []
     leaves: list[dict] = []
     _walk(when, 0, problems, leaves)
@@ -104,7 +141,9 @@ def verify(text: str, when: Any) -> list[str]:
     # Numbers: every number in the text is a value, a window in a keyword, or inside a string value.
     unquoted = QUOTED.sub(" ", text)
     text_nums = _nums(unquoted)
-    covered_text = " ".join(fact_names + ast_strings + [_IMPLIED.get(f, "") for f in fact_names])
+    # an undefined:<phrase> name must not hide a number the condition should use as a value
+    known_names = [f for f in fact_names if not f.startswith("undefined:")]
+    covered_text = " ".join(known_names + ast_strings + [_IMPLIED.get(f, "") for f in fact_names])
     for n in text_nums:
         if n not in ast_ints and not re.search(rf"(?<!\d){abs(n)}(?!\d)", covered_text):
             problems.append(f"the number {n} in the text is not used in the condition")

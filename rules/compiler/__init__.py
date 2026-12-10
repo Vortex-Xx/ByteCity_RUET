@@ -23,7 +23,7 @@ from ..keywords import DECISIONS, REASONS
 from . import llm
 from .cache import CompileCache, text_key
 from .outcome import extract_outcome
-from .verify import verify
+from .verify import SOFT, verify
 
 log = logging.getLogger("rules.compiler")
 
@@ -115,6 +115,7 @@ def _simplify(c):
 async def _compile_text_uncached(text: str, model: str | None = None) -> dict | None:
     feedback: list[str] | None = None
     best: tuple[int, dict] | None = None
+    soft_asked = False
     for attempt in range(MAX_ATTEMPTS):
         try:
             reply = llm.parse_json_object(await _ask(text, feedback, model))
@@ -127,9 +128,10 @@ async def _compile_text_uncached(text: str, model: str | None = None) -> dict | 
             continue
         when = _simplify(reply.get("when"))
         outcome, problems = _merge_outcome(text, reply)
-        problems = verify(text, when) + problems
-        if not problems:
-            return {"when": when, **outcome, "verified": True}
+        problems = verify(text, when, soft=True) + problems
+        if not problems or (soft_asked and all(p.startswith(SOFT) for p in problems)):
+            return {"when": when, **outcome, "verified": True}  # soft checks: confirmed once
+        soft_asked = soft_asked or any(p.startswith(SOFT) for p in problems)
         log.info("compile attempt %d problems: %s", attempt + 1, problems)
         structural = any("shape" in p or "not an object" in p for p in problems) or any(
             "must be" in p for p in problems
