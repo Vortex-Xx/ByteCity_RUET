@@ -59,3 +59,10 @@ def test_organizer_clarifications_10_dec():
     assert res.decision == "HOLD"
     assert res.reason_codes == ["MULE_ACTIVITY", "ACCOUNT_TAKEOVER"]
     assert res.matched_rules == ["A", "B", "C", "D"]
+
+
+def test_explanation_names_the_deciding_rules():
+    from app import explain
+    t = explain.ruled("HOLD", ["MULE_ACTIVITY"], ["A", "B", "C"], {}, False, None, ["A", "C"])
+    assert t.startswith("HOLD by A, C (MULE_ACTIVITY); also matched B")
+    assert explain.ruled("HOLD", ["X"], ["A"], {}, False, None).startswith("HOLD by A (X)")

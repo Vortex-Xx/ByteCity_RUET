@@ -31,13 +31,17 @@ def insufficient(ev: dict, available: int) -> str:
 
 
 def ruled(decision: str, reason_codes: list[str], matched: list[str],
-          facts: dict[str, Any], capacity_exceeded: bool, froze: str | None) -> str:
+          facts: dict[str, Any], capacity_exceeded: bool, froze: str | None,
+          deciding: list[str] | None = None) -> str:
     reasons = ", ".join(reason_codes)
+    by = deciding or matched
+    others = [m for m in matched if m not in by]
+    also = f"; also matched {', '.join(others)}" if others else ""
     if capacity_exceeded:
-        head = (f"APPROVE: rules said HOLD by {', '.join(matched)} but this hour's analyst "
+        head = (f"APPROVE: rules said HOLD by {', '.join(by)} but this hour's analyst "
                 f"capacity is used up ({reasons})")
     elif matched:
-        head = f"{decision} by {', '.join(matched)} ({reasons})"
+        head = f"{decision} by {', '.join(by)} ({reasons}){also}"
     else:
         head = f"{decision} by default, no rule matched ({reasons})"
     tail = f"; account {froze} frozen" if froze else ""

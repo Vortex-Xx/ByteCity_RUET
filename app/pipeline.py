@@ -126,7 +126,11 @@ def _money(s: Session, ev: Event) -> dict[str, Any]:
 
     bal = s.available(acct)
     facts = dict(r.facts)
-    text = explain.ruled(decision, reasons, matched, facts, capacity_exceeded, froze)
+    # rules whose decision won (organizers, 10 Dec); the trace may be empty (stub)
+    deciding = [t["id"] for t in r.trace
+                if t.get("matched") and t.get("decision") == r.decision and t.get("id") in matched]
+    text = explain.ruled(decision, reasons, matched, facts, capacity_exceeded, froze,
+                         deciding or None)
     return _body(decision, reasons, matched, actions, bal, facts, text)
 
 
