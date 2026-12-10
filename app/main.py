@@ -10,7 +10,7 @@ import orjson
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from app import keepalive, rules_adapter
+from app import debug, keepalive, rules_adapter
 from app.registry import SessionRegistry
 from app.validation import ValidationError, parse_body, validate_event
 
@@ -49,6 +49,15 @@ if rules_adapter.USING_STUB:
 @app.get("/health")
 async def health() -> Response:
     return _json(200, {"status": "ok"})
+
+
+@app.get("/debug/session/{session_id}")
+async def debug_session(session_id: str, request: Request) -> Response:
+    """Read-only timeline for the video; 404 unless DEBUG_SECRET is set and sent."""
+    if not debug.allowed(request.headers.get("x-debug-secret")):
+        return _json(404, {"detail": "Not Found"})
+    snap = debug.snapshot(registry, session_id)
+    return _json(404, {"error": "UNKNOWN_SESSION"}) if snap is None else _json(200, snap)
 
 
 @app.post("/decide")
