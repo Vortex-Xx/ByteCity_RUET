@@ -85,6 +85,9 @@ GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and 
 ## Live accuracy (53-case corpus, 19:45, Dev 1 batching)
 - 21/53 exact; 24 got no reply because of the daily limit above. Of the 29 that replied, 3 differ only in the `undefined:` phrase, which behaves the same (unknown keys are always missing and never reported). 5 were real errors: percent-of-average, "the memo", MFS cash-out vs all outgoing, a dropped always-true condition. All 5 now have prompt hints (`prompt.md` rule 11). On a live re-run, 2 were fixed outright, 1 became equivalent, and the last 2 (`event.amount_pct_of_monthly_avg`) are now repaired in code (`_REPAIR`).
 
+## Test dashboard (for the team, not graded)
+`python dashboard/server.py`, then open http://127.0.0.1:8800. It checks production by default; pass `--url http://127.0.0.1:8000` to check a local server. One click runs, against the live API, the official Night 0 (4 before 3), a custom English rule with a story you set (failed logins, SIM swap, amount, new payee), a 3×30 rush, and 13 bad, duplicate or late requests. Every result is explained in plain language. It only calls `/health` and `/decide`. A new rule text in the custom check uses Groq quota.
+
 ## Later fixes (Dev 2, 10 Dec ~19:30)
 - (~19:55, from Antigravity's live report) `eq`/`neq` with `null` is rejected (use `is_missing`). Unknown `f.*` names and `undefined:` names get one **"confirm once"** retry (`verify.SOFT`): the feedback lists the table features with the same window, or the built-ins. A second identical answer is accepted, because RL 1.6 item 5 allows unknown names. `verify(text, when)` still returns only hard problems; the compiler calls `verify(..., soft=True)`. An `undefined:` name can no longer cover a number in the text.
 - Bug reports named `xfail_*.py` are **not collected** by a plain `pytest` run (only `test_*.py` is). Name them `test_xfail_*.py`.
