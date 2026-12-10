@@ -43,7 +43,7 @@ def parse_json_object(raw: str) -> dict:
     return obj
 
 
-async def ask(text: str, feedback: list[str] | None = None) -> str:
+async def ask(text: str, feedback: list[str] | None = None, model: str | None = None) -> str:
     """One compilation call. Returns the raw reply text."""
     global _SYSTEM
     if _SYSTEM is None:
@@ -56,7 +56,7 @@ async def ask(text: str, feedback: list[str] | None = None) -> str:
             + "\nFix them and reply with the corrected JSON only.\nJSON:"
         )
     kwargs = dict(
-        model=model_name(),
+        model=model or model_name(),
         max_tokens=1500,
         system=[{"type": "text", "text": _SYSTEM, "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": user}],

@@ -10,6 +10,7 @@ never matches; CompilationError (422) only when every enabled rule failed.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -31,8 +32,12 @@ log = logging.getLogger("rules.compiler")
 BUDGET_S = float(os.environ.get("COMPILE_BUDGET_S", "5.8"))
 MAX_ATTEMPTS = int(os.environ.get("COMPILER_MAX_ATTEMPTS", "3"))
 CACHE = CompileCache(os.environ.get("COMPILER_CACHE_PATH") or None)
+# Dual-model agreement (BLUEPRINT P2-1): off unless COMPILER_MODEL_B is set.
+MODEL_B = os.environ.get("COMPILER_MODEL_B") or None
+MODEL_TIEBREAK = os.environ.get("COMPILER_MODEL_TIEBREAK") or None  # default: the primary model
 
-# Injectable for tests: async (text, feedback) -> raw reply string
+# Injectable for tests: async (text, feedback[, model=...]) -> raw reply string.
+# `model` is passed only when agreement mode picks a model explicitly.
 ASK: Callable[[str, list[str] | None], Awaitable[str]] = llm.ask
 
 _INFLIGHT: dict[str, asyncio.Task] = {}
@@ -60,12 +65,27 @@ def _merge_outcome(text: str, reply: dict) -> tuple[dict, list[str]]:
     return out, problems
 
 
-async def _compile_text_uncached(text: str) -> dict | None:
+def _cache_model() -> str:
+    """Model identity for the cache key: agreement results are cached apart."""
+    m = llm.model_name()
+    return f"{m}+{MODEL_B}" if MODEL_B else m
+
+
+def _canon(when) -> str:
+    # dict keys sorted; list order kept (it decides the order of facts in the response)
+    return json.dumps(when, sort_keys=True, ensure_ascii=False)
+
+
+async def _ask(text: str, feedback: list[str] | None, model: str | None):
+    return await (ASK(text, feedback) if model is None else ASK(text, feedback, model=model))
+
+
+async def _compile_text_uncached(text: str, model: str | None = None) -> dict | None:
     feedback: list[str] | None = None
     best: tuple[int, dict] | None = None
     for attempt in range(MAX_ATTEMPTS):
         try:
-            reply = llm.parse_json_object(await ASK(text, feedback))
+            reply = llm.parse_json_object(await _ask(text, feedback, model))
         except Exception as exc:
             log.warning("compile attempt %d failed: %s", attempt + 1, exc)
             feedback = [f"your reply was not a single valid JSON object ({exc})"]
@@ -85,15 +105,38 @@ async def _compile_text_uncached(text: str) -> dict | None:
     return best[1] if best else None
 
 
+async def _compile_agreed(text: str) -> dict | None:
+    """One model, or two in parallel with a tie-break call when they disagree."""
+    if not MODEL_B:
+        return await _compile_text_uncached(text)
+    a, b = await asyncio.gather(
+        _compile_text_uncached(text, llm.model_name()), _compile_text_uncached(text, MODEL_B)
+    )
+    va = a is not None and a["verified"]
+    vb = b is not None and b["verified"]
+    if va and vb:
+        if _canon(a["when"]) == _canon(b["when"]):
+            return a
+        log.info("models disagree on %r; tie-break", text[:60])
+        c = await _compile_text_uncached(text, MODEL_TIEBREAK or llm.model_name())
+        if c is not None and c["verified"] and _canon(c["when"]) == _canon(b["when"]):
+            return b
+        return a
+    if va or vb:
+        return a if va else b
+    cands = [x for x in (a, b) if x is not None]
+    return min(cands, key=lambda x: len(x.get("problems", []))) if cands else None
+
+
 async def compile_text(text: str) -> dict | None:
     """Compiled parts for one rule text, or None. Deduplicates concurrent calls."""
-    key = text_key(text, llm.model_name())
+    key = text_key(text, _cache_model())
     hit = CACHE.get(key)
     if hit is not None:
         return hit
     task = _INFLIGHT.get(key)
     if task is None:
-        task = asyncio.ensure_future(_compile_text_uncached(text))
+        task = asyncio.ensure_future(_compile_agreed(text))
         _INFLIGHT[key] = task
 
         def _done(t: asyncio.Task, key: str = key) -> None:
@@ -110,7 +153,7 @@ def prefetch(raw: dict) -> None:
     try:
         for r in raw.get("rules", []):
             if r.get("enabled") and type(r.get("text")) is str:
-                key = text_key(r["text"], llm.model_name())
+                key = text_key(r["text"], _cache_model())
                 if CACHE.get(key) is None and key not in _INFLIGHT:
                     asyncio.ensure_future(compile_text(r["text"]))
     except Exception as exc:
