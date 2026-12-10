@@ -10,7 +10,7 @@ Status: P0-7, P0-8, P0-9, P0-10 and P1-1 are built and unit-tested offline (75 t
 | `rules/features.py` | `compute_feature(name, ev, history)`: one generic function for every feature kind (count, distinct, sum, max, latest, mins_since). Windows include both ends `[t-W, t]`; the current event is counted only for the `include_current` rows; a missing key on the current event makes the feature missing. |
 | `rules/builtins.py` | `compute_builtin(name, ev, ctx)`: `account.balance`, `txn.hour` (Dhaka clock), `txn.geo_is_home`, `txn.amount_pct_of_monthly_avg`, and `counterparty.is_new`, `.first_seen_days` (Dhaka calendar), `.confirmed_fraud`, `.mins_since_beneficiary_add`. |
 | `rules/evaluator.py` | `evaluate(rs, ev, ctx) -> EvalResult`. Strict operators per RL §1.4. Rules are sorted by `(priority, id)`, disabled rules are skipped, and stop is honoured. `facts` holds the built-ins and features read by **all enabled** rules, in the order they first appear, with no `event.*` keys and no unknown keys. Decision and reason aggregation follow `contracts.DECISION_POLICY` and `REASON_POLICY`. |
-| `rules/compiler/` | `compile_ruleset(raw)` (async) and `prefetch(raw)`. Each enabled rule text goes to Claude for the condition; decision, reason, freeze and stop come from **regexes** on the text. The deterministic verifier (`verify.py`) then checks shape, keywords, operator and value types, that every number in the text is used, and that every quoted string is used exactly. A failed check is retried with the problems fed back (up to 3 attempts). All rules compile in parallel within `COMPILE_BUDGET_S`. Results are cached by text hash, in memory and optionally on disk. |
+| `rules/compiler/` | `compile_ruleset(raw)` (async) and `prefetch(raw)`. Each enabled rule text goes to the LLM (Groq since 10 Dec, see below) for the condition; decision, reason, freeze and stop come from **regexes** on the text. The deterministic verifier (`verify.py`) then checks shape, keywords, operator and value types, that every number in the text is used, and that every quoted string is used exactly. A failed check is retried with the problems fed back (up to 3 attempts). All rules compile in parallel within `COMPILE_BUDGET_S`. Results are cached by text hash, in memory and optionally on disk. |
 
 ## Files created
 `rules/__init__.py`, `rules/keywords.py`, `rules/features.py`, `rules/builtins.py`, `rules/evaluator.py`,
@@ -19,7 +19,7 @@ Status: P0-7, P0-8, P0-9, P0-10 and P1-1 are built and unit-tested offline (75 t
 
 ## Files modified / shared
 - `contracts.py` in this folder is a **placeholder copy** of BLUEPRINT §10.2. **Use Dev 1's version; do not commit mine over it.**
-- `requirements.dev2.txt` lists what Dev 2 needs. Append `anthropic` to the shared `requirements.txt`.
+- `requirements.dev2.txt` lists what Dev 2 needs. The shared `requirements.txt` now has `groq` (the `anthropic` line was removed with the Groq switch).
 
 ## API exposed (to Dev 1)
 ```python
@@ -42,8 +42,10 @@ None. The rules package only reads `RuleCtx`. The optional disk cache is a JSON 
 ## Environment variables
 | Var | Default | Meaning |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | — | Required for compiling uncached texts |
-| `COMPILER_MODEL` | `claude-sonnet-5-5` | Switch to `claude-haiku-5-5` if latency is too high |
+| `GROQ_API_KEY` | — | Required for compiling uncached texts |
+| `COMPILER_MODELS` | `openai/gpt-oss-120b,llama-3.3-70b-versatile,openai/gpt-oss-20b` | Tried in order; a model that answers 429 cools down and the next is used. `COMPILER_MODEL` (one model) still works. |
+| `COMPILER_PROMPT` | `compact` | `compact` = keyword table generated from `keywords.py` (~4K tokens); `full` = whole Rule Language text (~9K tokens) |
+| `COMPILER_MAX_WAIT_S` | `4` | Longest wait for a rate-limited model inside one call |
 | `COMPILE_BUDGET_S` | `6.5` | Wall-clock budget per ruleset (the request limit is 8 s) |
 | `COMPILER_MAX_ATTEMPTS` | `3` | LLM attempts per rule text |
 | `COMPILER_CALL_TIMEOUT_S` | `5.5` | Timeout per API call |
@@ -53,7 +55,7 @@ None. The rules package only reads `RuleCtx`. The optional disk cache is a JSON 
 ```bash
 pip install -r requirements.dev2.txt
 python -m pytest -q tests/rules                           # offline, about 0.2 s
-ANTHROPIC_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and latency
+GROQ_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy and latency
 ```
 
 ## Tests performed and results (offline)
@@ -73,3 +75,10 @@ ANTHROPIC_API_KEY=... python -m tests.rules.run_corpus_live  # live LLM accuracy
 - A1/A2 (aggregation across several matching rules) are still guesses behind the contract flags. Waiting on the organizers.
 - If the regex finds no single decision, reason or stop, the LLM's value is used. If the LLM also gives nothing usable, the rule fails and never matches.
 - Dual-model agreement (P2-1) is not built.
+
+## Groq switch (made by Dev 1 on the coordinator's request, 10 Dec)
+The team chose Groq's free tier over the paid Claude API. Changed by Dev 1, with approval:
+- `rules/compiler/llm.py`: `AsyncGroq` chat completions (`temperature=0`, JSON mode; `reasoning_effort="low"` and no reasoning in the reply for gpt-oss models; plain retry if a model rejects those options). Model rotation on 429 using `retry-after`, and models that answer 400/404 about the model are skipped for 10 minutes. `ask()` keeps the same signature, so `__init__.py` is unchanged.
+- `rules/compiler/compact_table.py` (new): the keyword table generated from `keywords.FEATURES` plus the built-ins and event fields. It is the default prompt body, at ~14K characters instead of ~34K.
+- `tests/rules/test_llm_groq.py` (new): runs through the real `groq` SDK with a fake HTTP transport, checking the request shape, rotation on 429, every model rate-limited, an unknown model, rejected options, and that the compact table covers every keyword.
+- **Not verified live:** accuracy and latency with Groq models. Run `GROQ_API_KEY=... python -m tests.rules.run_corpus_live` first, and compare `COMPILER_PROMPT=compact` with `full`.

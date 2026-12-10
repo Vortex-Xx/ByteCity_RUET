@@ -1,7 +1,7 @@
-"""Live check of the LLM compiler against the corpus (needs ANTHROPIC_API_KEY).
+"""Live check of the LLM compiler against the corpus (needs GROQ_API_KEY).
 
     python -m tests.rules.run_corpus_live            # from the repo root
-    COMPILER_MODEL=claude-haiku-5-5 python -m tests.rules.run_corpus_live
+    COMPILER_MODELS=openai/gpt-oss-120b python -m tests.rules.run_corpus_live
 
 Prints per-case PASS/FAIL, accuracy and latency. Not part of pytest (costs API calls).
 """
