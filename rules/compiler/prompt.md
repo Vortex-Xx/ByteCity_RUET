@@ -24,6 +24,8 @@ Hard rules:
    - Pick the feature whose event types match the words: "MFS cash-outs" alone -> a cash-out feature (f.cashouts_<N>m, f.cash_...); "outgoing payments (transfers, MFS cash-outs, card payments or bill payments)" -> f.out_count_<N>m.
    - "added this payee as a beneficiary N minutes ago or less" -> counterparty.mins_since_beneficiary_add lte N. "the payee was never seen before" / "has no first-seen date" -> event.counterparty.first_seen is_missing null. Never compare with null using eq/neq.
    - Feature names: copy them EXACTLY from the table (f.cash_max_45m, f.failed_25m, f.out_cnt_60m, f.payers_60m ...). Only invent a name when the table truly has no row for that meaning and window.
+   - "the merchant" on its own -> event.merchant.id; only "merchant category" / "kind of merchant" -> event.merchant.category; "merchant country" -> event.merchant.country.
+   - "except when X", "unless X", "it is not the case that X" -> {"not": X}, with X translated exactly as spoken. NEVER turn these into neq, not_in or a flipped comparison ("except when the location is home" is {"not": {"fact": "txn.geo_is_home", "op": "eq", "value": true}}, not geo_is_home eq false).
    - Never drop a condition, even one that is always true (e.g. "is none of an empty list" -> not_in []).
    - For "undefined:<phrase>" copy the text's words for the unknown thing, without possessives ("the device's trust score" -> "undefined:device trust score").
 

@@ -96,13 +96,34 @@ def _repairs() -> dict[str, str]:
 _REPAIR = _repairs()
 
 
+def _repair_fact(fact: str) -> str | None:
+    """Exact event.<built-in> repair, or a near-miss spelling of a built-in written as an
+    event field (seen live: event.amount_pct_of_monthly_out). Real event fields are kept."""
+    if fact in _REPAIR:
+        return _REPAIR[fact]
+    from difflib import SequenceMatcher
+
+    from ..keywords import BUILTIN_KEYS, EVENT_FIELDS
+
+    if not fact.startswith("event.") or fact in EVENT_FIELDS:
+        return None
+    tail = fact[len("event."):]
+    best, score = None, 0.0
+    for b in BUILTIN_KEYS:
+        r = SequenceMatcher(None, tail, b.split(".", 1)[1]).ratio()
+        if r > score:
+            best, score = b, r
+    return best if score >= 0.85 else None
+
+
 def _simplify(c):
     """{"all": [x]} and {"any": [x]} -> x (same truth value, same facts); event.<built-in>
     -> built-in (see _repairs). Recursive."""
     if type(c) is dict:
-        if type(c.get("fact")) is str and c["fact"] in _REPAIR:
-            log.info("repaired fact %s -> %s", c["fact"], _REPAIR[c["fact"]])
-            return {**c, "fact": _REPAIR[c["fact"]]}
+        fixed = _repair_fact(c["fact"]) if type(c.get("fact")) is str else None
+        if fixed:
+            log.info("repaired fact %s -> %s", c["fact"], fixed)
+            return {**c, "fact": fixed}
         for g in ("all", "any"):
             if type(c.get(g)) is list and len(c) == 1:
                 kids = [_simplify(k) for k in c[g]]
