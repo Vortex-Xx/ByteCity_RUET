@@ -150,11 +150,12 @@ def test_slow_compile_is_prefetched_while_buffered():
     async def body(c):
         old = rules_adapter.compile_ruleset
         rules_adapter.compile_ruleset = slow_compile
+        rules_adapter.clear_cache()
         try:
             sid = new_sid()
             await c.post(start(sid, gap_ms=400))
             t0 = time.monotonic()
-            s, _ = await c.post(rules_update(sid, 3, ruleset()))  # seq 2 lost
+            s, _ = await c.post(rules_update(sid, 3, ruleset(version="R-slow")))  # seq 2 lost
             assert s == 200
             assert time.monotonic() - t0 < 0.75  # 0.4 gap + 0.4 compile would be >= 0.8 if serial
         finally:

@@ -15,7 +15,7 @@ services:
         sync: false
       - key: KEEPALIVE_INTERVAL_S
         value: "240"
-      - key: ANTHROPIC_API_KEY
+      - key: GROQ_API_KEY
         sync: false          # set in the dashboard, never in git
       - key: COMPILER_MODEL
         sync: false

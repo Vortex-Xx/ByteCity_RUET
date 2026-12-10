@@ -84,3 +84,19 @@ def test_cache_key_includes_both_models(monkeypatch):
     monkeypatch.setattr(comp, "ASK", ask)
     run()
     assert calls[-1] == "single"  # single-model result is cached apart
+
+
+def test_groq_ask_pins_model_without_rotation(monkeypatch):
+    import rules.compiler.llm as llm
+    seen = []
+
+    async def call(model, system, user):
+        seen.append(model)
+        return "{}"
+
+    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_SYSTEM", "s")
+    monkeypatch.setenv("COMPILER_MODELS", "m-1,m-2")
+    asyncio.run(llm.ask("t", model="m-2"))
+    asyncio.run(llm.ask("t"))
+    assert seen == ["m-2", "m-1"]

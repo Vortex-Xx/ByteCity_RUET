@@ -36,7 +36,7 @@ Create `tests/rules/test_features_audit.py`. Go through **every row** of the key
 
 Any mismatch with the PDF goes into an xfail test.
 
-## Task 3 — Live accuracy run (only if the user gives you an `ANTHROPIC_API_KEY`)
+## Task 3 — Live accuracy run (only if the user gives you an `GROQ_API_KEY` (the compiler now uses Groq))
 Set the key in your shell only. Never write it to a file. Run `python -m tests.rules.run_corpus_live`. Record the exact-match rate, the cases that failed (expected vs got) and p50/p95 compile latency in `docs/CORPUS_REPORT.md`. Targets: ≥ 95 % exact match and p95 < 5 s. Send the failures to Claude so it can tune `rules/compiler/prompt.md`.
 
 ## Rules
