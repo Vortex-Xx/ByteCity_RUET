@@ -26,7 +26,9 @@ from .verify import verify
 
 log = logging.getLogger("rules.compiler")
 
-BUDGET_S = float(os.environ.get("COMPILE_BUDGET_S", "6.5"))
+# Must stay below the runtime's app.sequencer.COMPILE_DEADLINE_S (6.5 s from arrival), or the
+# runtime times out first and discards the partly compiled ruleset (-> 422).
+BUDGET_S = float(os.environ.get("COMPILE_BUDGET_S", "5.8"))
 MAX_ATTEMPTS = int(os.environ.get("COMPILER_MAX_ATTEMPTS", "3"))
 CACHE = CompileCache(os.environ.get("COMPILER_CACHE_PATH") or None)
 
