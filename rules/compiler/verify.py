@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..keywords import BUILTIN_KEYS, FEATURES, OPERATORS, is_int, is_known_key
+from ..keywords import BUILTIN_KEYS, EVENT_FIELDS, FEATURES, OPERATORS, is_int, is_known_key
 from .outcome import QUOTED
 
 # "50,000" is one number (comma thousands groups); "1, 2" stays two numbers.
@@ -78,6 +78,27 @@ def _soft_feature(fact: str) -> str:
     )
 
 
+# Spoken negation must stay a {"not": ...} group: rewriting it as neq / not_in / a flipped
+# comparison changes the answer when the fact is missing (RL 1.4: not(missing) is true).
+_NEGATION = re.compile(r"\b(except when|except if|unless|it is not the case|it's not the case|not the case that)\b", re.I)
+
+
+def _has_not(c: Any) -> bool:
+    if type(c) is not dict:
+        return False
+    if "not" in c:
+        return True
+    return any(_has_not(k) for g in ("all", "any") for k in (c.get(g) or []) if type(c.get(g)) is list)
+
+
+def _soft_event(fact: str) -> str:
+    return (
+        f"{SOFT}'{fact}' is not an event field of the keyword table. Event fields: {', '.join(EVENT_FIELDS)}. "
+        f"Built-ins: {', '.join(sorted(BUILTIN_KEYS))}. If one of these means exactly the phrase, use it; "
+        "otherwise give the same answer again."
+    )
+
+
 def _soft_undefined(fact: str) -> str:
     return (
         f"{SOFT}you used '{fact}'. Check the keyword table again: built-ins are "
@@ -100,6 +121,8 @@ def check_leaf(leaf: dict) -> list[str]:
         p.append(_soft_feature(fact))
     elif fact.startswith("undefined:"):
         p.append(_soft_undefined(fact))
+    elif fact.startswith("event.") and fact not in EVENT_FIELDS:
+        p.append(_soft_event(fact))
     if op in ("gt", "gte", "lt", "lte") and not is_int(val):
         p.append(f"{op} on {fact} needs an integer value, got {val!r}")
     if op in ("in", "not_in", "contains_any") and type(val) is not list:
@@ -127,6 +150,13 @@ def _verify(text: str, when: Any) -> list[str]:
         return problems
     for leaf in leaves:
         problems += check_leaf(leaf)
+    m = _NEGATION.search(text)
+    if m and not _has_not(when):
+        problems.append(
+            f'the text says "{m.group(0)}", so that part must be a {{"not": ...}} group around the condition '
+            "it negates. Do not rewrite it as neq, not_in or a flipped comparison: those give a different "
+            "answer when the fact is missing."
+        )
 
     ast_strings = [s for leaf in leaves for s in _strings(leaf.get("value"))]
     ast_ints = [n for leaf in leaves if leaf.get("op") != "is_missing" for n in _ints(leaf.get("value"))]

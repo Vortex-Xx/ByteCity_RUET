@@ -65,3 +65,44 @@ def test_soft_check_confirmed_once_is_accepted(fresh, monkeypatch):
     calls = scripted(monkeypatch, [BAD, BAD, BAD])
     p = asyncio.run(comp.compile_text(TEXT))
     assert p["when"] == BAD and p["verified"] and len(calls) == 2  # one double-check only
+
+
+# ---- Dev 1's live misses (10 Dec ~20:30) ----
+HOME = "If the customer is an elderly customer, except when the transaction location is the customer's home, hold it for the analysts as a social engineering scam and keep checking the rest."
+
+
+def test_negation_rewritten_without_not_is_rejected():
+    flipped = {"all": [{"fact": "event.customer.segment", "op": "eq", "value": "ELDERLY"},
+                       {"fact": "txn.geo_is_home", "op": "eq", "value": False}]}
+    p = verify(HOME, flipped)
+    assert any("except when" in x and '"not"' in x for x in p)
+    good = {"all": [{"fact": "event.customer.segment", "op": "eq", "value": "ELDERLY"},
+                    {"not": {"fact": "txn.geo_is_home", "op": "eq", "value": True}}]}
+    assert verify(HOME, good) == []
+
+
+def test_not_the_case_rewritten_as_not_in_is_rejected():
+    text = 'If it is not the case that the biller category is one of these: "ELECTRICITY", "GAS", decline it as mule activity and keep checking the rest.'
+    bad = {"fact": "event.biller_category", "op": "not_in", "value": ["ELECTRICITY", "GAS"]}
+    assert any("not the case" in x for x in verify(text, bad))
+    assert verify(text, {"not": {"fact": "event.biller_category", "op": "in", "value": ["ELECTRICITY", "GAS"]}}) == []
+
+
+def test_no_negation_phrase_no_check():
+    text = "If the amount is not equal to 500, hold it for the analysts as card testing and keep checking the rest."
+    assert verify(text, {"fact": "event.amount", "op": "neq", "value": 500}) == []
+
+
+def test_near_miss_builtin_repaired_real_fields_kept():
+    assert comp._repair_fact("event.amount_pct_of_monthly_out") == "txn.amount_pct_of_monthly_avg"
+    assert comp._repair_fact("event.amount_pct_of_monthly_avg") == "txn.amount_pct_of_monthly_avg"
+    for real in ("event.amount", "event.merchant.id", "event.merchant.category", "event.customer.avg_monthly_out"):
+        assert comp._repair_fact(real) is None
+    assert comp._repair_fact("event.customer.favourite_colour") is None  # unknown, but no near built-in
+
+
+def test_unknown_event_field_is_soft():
+    text = "If the customer's favourite colour is \"red\", hold it for the analysts as card testing and keep checking the rest."
+    when = {"fact": "event.customer.favourite_colour", "op": "eq", "value": "red"}
+    assert verify(text, when) == []
+    assert any(x.startswith(SOFT) for x in verify(text, when, soft=True))
