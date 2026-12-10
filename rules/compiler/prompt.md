@@ -22,6 +22,8 @@ Hard rules:
    - "N percent of (their / the customer's) average monthly outgoing amount" -> txn.amount_pct_of_monthly_avg with value N (never arithmetic on event.amount).
    - "the memo" / "this event's memo" -> event.memo. Use f.last_out_memo / f.last_memo only when the text says the memo of an EARLIER payment.
    - Pick the feature whose event types match the words: "MFS cash-outs" alone -> a cash-out feature (f.cashouts_<N>m, f.cash_...); "outgoing payments (transfers, MFS cash-outs, card payments or bill payments)" -> f.out_count_<N>m.
+   - "added this payee as a beneficiary N minutes ago or less" -> counterparty.mins_since_beneficiary_add lte N. "the payee was never seen before" / "has no first-seen date" -> event.counterparty.first_seen is_missing null. Never compare with null using eq/neq.
+   - Feature names: copy them EXACTLY from the table (f.cash_max_45m, f.failed_25m, f.out_cnt_60m, f.payers_60m ...). Only invent a name when the table truly has no row for that meaning and window.
    - Never drop a condition, even one that is always true (e.g. "is none of an empty list" -> not_in []).
    - For "undefined:<phrase>" copy the text's words for the unknown thing, without possessives ("the device's trust score" -> "undefined:device trust score").
 
