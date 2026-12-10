@@ -4,3 +4,10 @@ __pycache__/
 .pytest_cache/
 .env
 *.log
+
+# internal working notes (kept locally, not part of the submission)
+CLAUDE.md
+BLUEPRINT.md
+DEVELOPER_1_HANDOFF.md
+DEVELOPER_2_HANDOFF.md
+docs/prompts/

@@ -1,4 +1,4 @@
-"""Verifier checks from Antigravity's live report (CORPUS_REPORT.md section 5)."""
+"""Verifier checks from the live corpus report (CORPUS_REPORT.md section 5)."""
 import asyncio
 import json
 

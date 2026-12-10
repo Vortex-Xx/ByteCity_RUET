@@ -11,7 +11,7 @@
 - **Total cases:** **53** (15 original + 38 new hand-authored cases)
 - **Offline results:**
   - `test_outcome_regex`: **53 / 53 passed**
-  - `test_verifier_accepts_expected`: **52 / 52 passed** (Claude's `6a582dd` fixed comma-grouped Taka amounts `"50,000"` and `"100,000"`; `xfail_verify_comma_numbers.py` removed)
+  - `test_verifier_accepts_expected`: **52 / 52 passed** (`6a582dd` fixed comma-grouped Taka amounts `"50,000"` and `"100,000"`; `xfail_verify_comma_numbers.py` removed)
   - `test_corpus_size_and_coverage`: **passed** (≥ 45 cases, ≥ 3 `undefined:<phrase>` cases, `event.*`, all 8 `BUILTIN_KEYS`, and all 49 `FEATURES`)
 
 ### Coverage Summary
@@ -52,7 +52,7 @@
 |---|---|---|---|
 | `tests/rules/xfail_verify_eq_null.py` | `rules/compiler/verify.py` (`check_leaf`) | `check_leaf` rejects `op in ("eq", "neq")` when `value is None` (missing/null checks must use `op: "is_missing"` per RL §1.4). | Line 80 checks `type(val) in (list, dict)` and omits `val is None`, letting LLM output like `{"fact": "...", "op": "eq", "value": null}` pass verification without retry. |
 
-*Resolved:* `tests/rules/xfail_verify_comma_numbers.py` was fixed by Claude in `6a582dd` (`tests/rules/test_verify_numbers.py`) and removed.
+*Resolved:* `tests/rules/xfail_verify_comma_numbers.py` was fixed in `6a582dd` (`tests/rules/test_verify_numbers.py`) and removed.
 
 ---
 
@@ -64,7 +64,7 @@ Run paced across `COMPILER_MODELS=openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gp
 - **Latency (non-429 calls, n=37):** **p50 = 0.88 s**, **p95 = 2.75 s**, max = 3.47 s
 - **Latency (all 53 incl. 429 cooldown waits):** p50 = 1.00 s, p95 = 17.82 s, max = 20.48 s
 
-### Failures for Claude's prompt / verifier tuning
+### Failures for prompt / verifier tuning
 1. **Hallucinated `f.*` names passing `_FEATURE_PATTERN` (4 cases — all marked `verified: true`):**
    - `#31`: got `f.card_max_45m`, expected `f.cash_max_45m`
    - `#37`: got `f.failed_logins_25m`, expected `f.failed_25m`

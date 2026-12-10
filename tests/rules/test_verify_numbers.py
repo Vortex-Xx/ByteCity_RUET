@@ -1,4 +1,4 @@
-"""Numbers in rule texts (regression for Antigravity's xfail_verify_comma_numbers.py)."""
+"""Numbers in rule texts (regression for xfail_verify_comma_numbers.py)."""
 from rules.compiler.verify import _nums, verify
 
 

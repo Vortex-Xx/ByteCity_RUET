@@ -90,5 +90,5 @@ Docker (`Dockerfile`, python:3.12-slim, `uvicorn --workers 1`) on Render, Singap
 
 ## Team
 
-- Dev 1: runtime (`contracts.py`, `app/`, `tools/`, deploy). See `DEVELOPER_1_HANDOFF.md`.
-- Dev 2: rules (`rules/`). See `DEVELOPER_2_HANDOFF.md`.
+- Dev 1: runtime (`contracts.py`, `app/`, `tools/`, deploy).
+- Dev 2: rules (`rules/`).
