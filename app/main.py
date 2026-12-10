@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 
 import orjson
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from app import rules_adapter
+from app import keepalive, rules_adapter
 from app.registry import SessionRegistry
 from app.validation import ValidationError, parse_body, validate_event
 
@@ -19,7 +20,17 @@ log = logging.getLogger("nightwatch")
 
 MAX_BODY = 256 * 1024
 
-app = FastAPI(title="Night Watch", docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = keepalive.start()  # no-op unless KEEPALIVE_URL is set
+    yield
+    if task is not None:
+        task.cancel()
+
+
+app = FastAPI(title="Night Watch", docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=lifespan)
 registry = SessionRegistry()
 
 

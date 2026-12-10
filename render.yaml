@@ -1,15 +1,20 @@
-# Render Blueprint. The free plan SLEEPS after 15 min idle: use "starter" or higher.
+# Render Blueprint. FREE plan: it spins down after 15 min with no inbound traffic, so it
+# needs BOTH an external uptime monitor on /health every 5 min AND KEEPALIVE_URL (see DEPLOY.md).
 services:
   - type: web
     name: nightwatch
     runtime: docker
-    plan: starter
+    plan: free
     region: singapore
     numInstances: 1          # ONE instance: session state is in memory
     healthCheckPath: /health
     envVars:
       - key: LOG_LEVEL
         value: INFO
+      - key: KEEPALIVE_URL   # https://<your-app>.onrender.com/health, set once the URL is known
+        sync: false
+      - key: KEEPALIVE_INTERVAL_S
+        value: "240"
       - key: ANTHROPIC_API_KEY
         sync: false          # set in the dashboard, never in git
       - key: COMPILER_MODEL

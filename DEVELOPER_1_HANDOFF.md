@@ -17,6 +17,7 @@ Branch: `d1/runtime`. Status at 18:40 BST, 10 Dec 2026: **runtime feature-comple
 | P1-4 Fuzz harness | Done | `tools/fuzz.py` |
 | P1-5 Explanation renderer | Done | `app/explain.py` |
 | Burst/load tool for M5 | Done | `tools/burst.py` |
+| Keep-alive self-ping for Render free | Done, tested on a real server | `app/keepalive.py` |
 | Rules integration point | Done (adapter + labelled stub) | `app/rules_adapter.py` |
 | P0-1 Deploy over HTTPS + uptime monitor | **Not done — needs the team's hosting account** | Image built and tested locally; `fly.toml`, `render.yaml`, `railway.json`, `DEPLOY.md` |
 
@@ -46,6 +47,8 @@ Runtime: `fastapi`, `uvicorn[standard]`, `orjson` (pinned in `requirements.txt`)
 | `PORT` | Dockerfile CMD | 8000 |
 | `LOG_LEVEL` | `app/main.py` | INFO |
 | `ANTHROPIC_API_KEY`, `COMPILER_MODEL` | Dev 2's compiler | — |
+| `KEEPALIVE_URL` | `app/keepalive.py`: self-ping of the public `/health` (free-host sleep backup) | empty = off |
+| `KEEPALIVE_INTERVAL_S` | `app/keepalive.py` | 240 (min 30) |
 | `DEBUG_SECRET` | reserved (P2 `/debug`, not built) | — |
 
 ## 8. Setup and commands
