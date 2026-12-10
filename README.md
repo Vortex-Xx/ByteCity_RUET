@@ -28,17 +28,31 @@ A fraud-decision service for a simulated bank night. An automated grader streams
 - **One process, one worker, all state in memory.** A night lasts minutes and nights are isolated, so a database would add latency and give no marks. Everything for a night runs in one asyncio drain loop, one event at a time, so there are no locks and no races.
 - **Exact typing.** Every check uses `type(x) is int`, because in Python `True == 1`. Timestamps are parsed once into `_t` (epoch seconds) during validation.
 - **Out-of-order and duplicate delivery.** Events wait in a buffer until their seq comes up. A missing seq is given up after `gap_timeout_ms`, and a late copy of it gets `409 STALE_SEQ`. A duplicate gets back a byte-identical copy of the first response. The same seq with a different payload gets `409 PAYLOAD_MISMATCH`.
-- **Ledger.** Available balance per account. A HOLD reserves the amount. A verdict of FRAUD releases it and a verdict of LEGIT captures it, crediting the receiver for INTERNAL transfers. Hold capacity counts per Dhaka clock hour; once it is used up, a HOLD becomes a DECLINE. A DECLINE from a rule with freeze freezes the account.
+- **Ledger.** Available balance per account. A HOLD reserves the amount. A verdict of FRAUD releases it and a verdict of LEGIT captures it, crediting the receiver for INTERNAL transfers. Hold capacity counts per Dhaka clock hour; once it is used up, a HOLD becomes an APPROVE with reason `HOLD_CAPACITY_EXCEEDED`. A DECLINE from a rule with freeze freezes the account.
 - **Rule compilation without stalling the night.** A ruleset starts compiling when it *arrives*, even if it is still waiting in the buffer, with a 6.5 s deadline. Identical rulesets compile once per process and are shared between sessions. A ruleset that fails to compile gets `422 COMPILATION_FAILED`, and the night carries on with the ruleset's default decision.
 
 ## How English rules become conditions (Dev 2, `rules/`)
 
-> Section owned by Dev 2. Full detail is in `DEVELOPER_2_HANDOFF.md`.
+The risk desk writes each rule in plain English. This is the one place AI is used; everything else is deterministic code. The design rule: **the LLM proposes, code decides.**
 
-- An LLM (Groq: `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`, rotated on rate limits) turns each rule's condition into the JSON condition language. The rules of a ruleset are sent together in one call, with a prompt that holds only the keywords relevant to them.
-- Decision, reason, freeze and stop are taken from the text with **regexes**, not from the LLM.
-- A deterministic verifier checks every reply: known keywords, operator and value types, every number and quoted string in the text actually used. A reply that fails is retried with the problems fed back. A rule that still fails never matches; the rest of the ruleset still works.
-- The evaluator computes built-in facts and windowed features from the night's history with strict types, and returns every fact the enabled rules read.
+```
+rule text ──► regexes: decision · reason · freeze · stop          (never from the LLM)
+          └─► LLM (Groq, one call per ruleset): condition JSON
+                 └─► repair     event.<built-in> or near-miss name → the built-in
+                 └─► verifier   hard errors  → retry with the problems fed back
+                                double-checks → one confirm-retry, then accepted
+                 └─► cache by text hash (shared by all sessions)
+evaluator ◄── condition + night history: strict types, windowed features, facts
+```
+
+- **Outcome by regex.** The desk's outcome words are fixed ("hold it for the analysts as an account takeover", "freeze the account", "don't check any further rules"), so decision, reason, freeze and stop are read with regexes. The LLM only translates the condition.
+- **Verifier (hard errors, retried with feedback):** shape and nesting; known operators; operator vs value type (`gte` needs an integer, `eq` never compares with `null`, so `is_missing` is used instead); **every number in the text is used** (`"50,000 Taka"` is 50000), and no number appears that is not in the text; **every quoted string is used exactly** (Bangla included); spoken negation (*except when*, *unless*, *it is not the case that*) must stay a `not` group, because `neq`/`not_in` give a different answer when the fact is missing.
+- **Double-checks (one retry, then accepted):** a feature name that is not in the table (the retry lists the real features with the same window), an `undefined:<phrase>` name (the retry lists the built-ins), an `event.*` field outside the table. Unknown names are legal (RL 1.6), so a repeated answer is accepted.
+- **Repairs in code:** `event.amount_pct_of_monthly_avg` or a near-miss spelling becomes `txn.amount_pct_of_monthly_avg`; one-item groups are unwrapped.
+- **Groq, free tier:** `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`, rotated on rate limits. A ruleset's rules go in **one call**, so the instructions are paid for once, and the prompt carries only the keywords relevant to the texts. Compile budget 5.8 s, inside the runtime's 6.5 s deadline. A rule that fails to compile never matches; the rest of the ruleset still works (`422` only if every rule fails). Optional dual-model agreement: `COMPILER_MODEL_B`.
+- **Evaluator:** rules in `(priority, id)` order, `stop` honoured, strict JSON types (`true` is never `1`), a missing fact makes a leaf false and `not` of it true, case-insensitive NFC `contains_any`. 49 windowed features from one declarative table, plus 8 built-ins on the Dhaka clock. `facts` holds every built-in or feature read by **all enabled** rules.
+
+**Measured on a 53-rule hand-checked corpus** (`tests/rules/corpus/corpus.json`), live on Groq: 87% exact (46/53) before the last fixes. Of the 7 misses, 3 behaved identically. The 4 that changed decisions (dropped negation twice, merchant id vs category, an invented field) are each fixed in code or prompt, and a live re-run of those cases was 5/5 exact. Known limit: the LLM can still misread an unusual sentence. The verifier catches wrong numbers, strings, keywords and negation, but not every wrong choice between two real keywords.
 
 ## Endpoints
 
@@ -57,11 +71,13 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt
 uvicorn app.main:app --port 8000 --workers 1
 ```
 
+**Test dashboard** (plain-language, one click): `python dashboard/server.py`, then open http://127.0.0.1:8800. It checks production by default (`--url` for another server): Night 0 told as a story, a rush of 90 simultaneous payments, 12 broken, duplicate or late messages, and "try your own English rule".
+
 Tools: `tools/replay.py` (replays a night file, honouring its out-of-order waves; `--url` for a deployed service), `tools/fuzz.py` (random nights with shuffles, duplicates, drops and bursts; checks invariants), `tools/burst.py` (concurrent load).
 
 ## Verified (10 Dec 2026)
 
-- Offline test suite: all tests pass (runtime, contract, rules, corpus).
+- Offline test suite: 472 tests pass (runtime, contract, rules, compiler, corpus, feature and operator audits against the spec).
 - Night 0 against the deployed service, with the real Groq compiler: **7/7 deliveries match**.
 - Burst against the deployed service: 3 sessions × 30 concurrent requests, all correct, p50 0.36 s.
 - Fuzz: 200 random nights, 0 invariant violations.
