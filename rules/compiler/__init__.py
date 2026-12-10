@@ -80,17 +80,32 @@ async def _ask(text: str, feedback: list[str] | None, model: str | None):
     return await (ASK(text, feedback) if model is None else ASK(text, feedback, model=model))
 
 
+def _simplify(c):
+    """{"all": [x]} and {"any": [x]} -> x (same truth value, same facts). Recursive."""
+    if type(c) is dict:
+        for g in ("all", "any"):
+            if type(c.get(g)) is list and len(c) == 1:
+                kids = [_simplify(k) for k in c[g]]
+                return kids[0] if len(kids) == 1 else {g: kids}
+        if len(c) == 1 and "not" in c:
+            return {"not": _simplify(c["not"])}
+    return c
+
+
 async def _compile_text_uncached(text: str, model: str | None = None) -> dict | None:
     feedback: list[str] | None = None
     best: tuple[int, dict] | None = None
     for attempt in range(MAX_ATTEMPTS):
         try:
             reply = llm.parse_json_object(await _ask(text, feedback, model))
+        except llm.RateLimited as exc:
+            log.warning("compile stopped, all models rate-limited: %s", exc)
+            break
         except Exception as exc:
             log.warning("compile attempt %d failed: %s", attempt + 1, exc)
             feedback = [f"your reply was not a single valid JSON object ({exc})"]
             continue
-        when = reply.get("when")
+        when = _simplify(reply.get("when"))
         outcome, problems = _merge_outcome(text, reply)
         problems = verify(text, when) + problems
         if not problems:
