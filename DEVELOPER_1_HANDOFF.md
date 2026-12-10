@@ -39,14 +39,14 @@ None owned by Dev 2. No `rules/` file was created or touched.
 None (BLUEPRINT 4.2). All state is in memory in `SessionRegistry` (the only global), one entry per `session_id`. Nights are evicted 30 min after SESSION_END or 6 h idle; hard cap 5000.
 
 ## 6. Dependencies
-Runtime: `fastapi`, `uvicorn[standard]`, `orjson` (pinned in `requirements.txt`). Dev: `httpx`, `pytest` (`requirements-dev.txt`). Dev 2 appends `anthropic` to `requirements.txt`.
+Runtime: `fastapi`, `uvicorn[standard]`, `orjson` (pinned in `requirements.txt`). Dev: `httpx`, `pytest` (`requirements-dev.txt`). Dev 2 appends the Groq client (`groq`, pinned) to `requirements.txt`.
 
 ## 7. Environment variables
 | Var | Used by | Default |
 |---|---|---|
 | `PORT` | Dockerfile CMD | 8000 |
 | `LOG_LEVEL` | `app/main.py` | INFO |
-| `ANTHROPIC_API_KEY`, `COMPILER_MODEL` | Dev 2's compiler | — |
+| `GROQ_API_KEY`, `COMPILER_MODEL` | Dev 2's compiler (Groq, team decision 10 Dec) | — |
 | `KEEPALIVE_URL` | `app/keepalive.py`: self-ping of the public `/health` (free-host sleep backup) | empty = off |
 | `KEEPALIVE_INTERVAL_S` | `app/keepalive.py` | 240 (min 30) |
 | `DEBUG_SECRET` | reserved (P2 `/debug`, not built) | — |
@@ -61,7 +61,7 @@ python -m venv .venv
 .venv/Scripts/python tools/fuzz.py --nights 200 --parallel 20
 .venv/Scripts/python tools/burst.py --url URL --sessions 3 --rush 30
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1    # ONE worker, always
-docker build -t nightwatch . && docker run -p 8000:8000 -e ANTHROPIC_API_KEY=... nightwatch
+docker build -t nightwatch . && docker run -p 8000:8000 -e GROQ_API_KEY=... nightwatch
 ```
 
 ## 9. Tests performed and results
@@ -101,7 +101,7 @@ A1 (decision when several rules match) and A2 (reason_codes when several match) 
 ## 13. Integration instructions
 1. Dev 2 adds `rules/__init__.py`, `rules/compiler/__init__.py` (exporting `compile_ruleset`) and `rules/evaluator.py` (exporting `evaluate`). No runtime change is needed: `app/rules_adapter.py` picks them up on import, and the startup warning about the stub disappears.
 2. Run `pytest -q`. `tests/test_contract.py` stops skipping and checks the signatures and a default-only evaluation.
-3. Run `python tools/replay.py fixtures/Night_Watch_Night_0.json`. The in-process replay **without** the test stub must now give 7/7 using the real compiler (needs `ANTHROPIC_API_KEY`).
+3. Run `python tools/replay.py fixtures/Night_Watch_Night_0.json`. The in-process replay **without** the test stub must now give 7/7 using the real compiler (needs `GROQ_API_KEY`).
 4. Then deploy from `main` and run the replay and burst against the URL.
 
 ## 14. Required actions from Dev 2
@@ -110,4 +110,6 @@ A1 (decision when several rules match) and A2 (reason_codes when several match) 
 - `ctx.history` holds all processed events of every type (including SESSION_START and RULES_UPDATE), excluding the current one. Filter by type yourself.
 - `evaluate` must never raise. If it does, the runtime logs it and uses the default.
 - `compile_ruleset` should give up on its own LLM calls before about 6 s. The runtime cuts it off at 6.5 s from arrival and answers 422.
-- Append `anthropic` (pinned) to `requirements.txt`.
+- Append `groq` (pinned) to `requirements.txt`.
+- **Groq free-tier limits** (check the Limits page in console.groq.com; third-party reports for `gpt-oss-120b` are about 30 requests/min, 1,000 requests/day, 8K tokens/min, 200K tokens/day). One prompt with the whole keyword table may be close to 8K tokens, so it could hit the per-minute token cap on its own. Keep prompts small (only the keyword rows the text could need), make one call per rule, cache by text, and treat a 429 as a fast retry within the deadline, then `CompilationError`.
+- The runtime now shares compiles: identical rulesets across sessions make one call (`app/rules_adapter.compile_safe`), and successes are kept for the process lifetime. Compiled rulesets are therefore shared, so **`evaluate` must never mutate a `CompiledRuleset`**.

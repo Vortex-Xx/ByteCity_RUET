@@ -9,6 +9,8 @@ Tests can swap the implementation with `install(compile_fn, evaluate_fn)`.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 
 from contracts import (
@@ -66,6 +68,7 @@ def install(compile_fn: CompileFn, evaluate_fn: EvaluateFn) -> None:
     compile_ruleset = compile_fn
     evaluate = evaluate_fn
     USING_STUB = False
+    clear_cache()
 
 
 def empty_ruleset(raw_default: dict) -> CompiledRuleset:
@@ -78,8 +81,7 @@ def empty_ruleset(raw_default: dict) -> CompiledRuleset:
     )
 
 
-async def compile_safe(raw: dict) -> CompiledRuleset | None:
-    """compile_ruleset, with every failure (including bugs) mapped to None (-> 422)."""
+async def _compile_once(raw: dict) -> CompiledRuleset | None:
     try:
         return await compile_ruleset(raw)
     except CompilationError as exc:
@@ -87,6 +89,48 @@ async def compile_safe(raw: dict) -> CompiledRuleset | None:
     except Exception:  # a bug in the compiler must not hang or crash the night
         log.exception("compiler raised unexpectedly")
     return None
+
+
+# Identical rulesets are compiled once for the whole process: concurrent nights that send
+# the same ruleset share one in-flight compile, and successes are kept. This saves LLM calls
+# against free-tier rate limits (Groq). Failures are not kept, so a later copy retries.
+# Compiled rulesets are shared between sessions, so evaluate() must never mutate them.
+_MAX_KEPT = 2000
+_done: dict[str, CompiledRuleset] = {}
+_inflight: dict[str, asyncio.Task] = {}
+
+
+def _key(raw: dict) -> str:
+    return json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+async def compile_safe(raw: dict) -> CompiledRuleset | None:
+    """compile_ruleset, deduplicated, with every failure (including bugs) mapped to None (-> 422).
+
+    The caller may cancel (deadline); the shared compile keeps running for the other waiters.
+    """
+    key = _key(raw)
+    hit = _done.get(key)
+    if hit is not None:
+        return hit
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.ensure_future(_compile_once(raw))
+        _inflight[key] = task
+
+        def _finish(t: asyncio.Task, key: str = key) -> None:
+            _inflight.pop(key, None)
+            if not t.cancelled() and t.exception() is None and t.result() is not None:
+                if len(_done) >= _MAX_KEPT:
+                    _done.pop(next(iter(_done)))
+                _done[key] = t.result()
+        task.add_done_callback(_finish)
+    return await asyncio.shield(task)
+
+
+def clear_cache() -> None:
+    _done.clear()
+    _inflight.clear()
 
 
 def evaluate_safe(rs: CompiledRuleset, ev: Event, ctx: RuleCtx) -> EvalResult:

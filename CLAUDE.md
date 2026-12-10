@@ -17,6 +17,8 @@ Full plan: `BLUEPRINT.md`. Spec PDFs are in the organizers' ZIP (not in the repo
 - `ctx.history` = every processed event of the night in seq order, excluding the current one (all types).
 - `EvalResult.facts` is echoed verbatim as the response's `facts` (values must be JSON: int/bool/str/None).
 - The runtime enforces the compile deadline (6.5 s from arrival) and starts compiling on arrival.
+- Identical rulesets are compiled once per process and the result is shared between sessions: `evaluate` must never mutate a `CompiledRuleset`.
+- LLM provider: **Groq** (team decision 10 Dec, replaces the Claude API in BLUEPRINT 4.2/5/10.5). Key in `GROQ_API_KEY`, model in `COMPILER_MODEL`. The free tier is rate-limited (requests and tokens per minute and per day), so keep prompts small and cache.
 
 ## Run
 ```
